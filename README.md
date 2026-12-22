@@ -4,7 +4,7 @@ GitHub Pages hosts the public sign-in shell at `drzayich.com`. Supabase Auth and
 
 ## Deployment gate
 
-The current `main` branch is live on GitHub Pages. **Do not merge this branch until Supabase, the private R2 bucket, the Worker API, and one reviewed family video have passed the pilot.** The frontend requires a GitHub Pages Actions build. Never commit credentials, MP4s, transcript files, `.env`, or `.dev.vars`. R2 must have no public bucket URL or custom domain.
+Publish the empty, invite-only site before the one-video pilot. **Do not upload the rest of the family videos until one reviewed video has passed the pilot.** Never commit credentials, MP4s, transcript files, `.env`, or `.dev.vars`. R2 must have no public bucket URL or custom domain.
 
 ## Supabase
 
