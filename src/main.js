@@ -83,17 +83,20 @@ function libraryView() {
   hero.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
   main.append(hero);
   const controls = el('div', 'filters');
-  const search = el('input'); search.placeholder = 'Search titles, people, places, transcript…'; search.setAttribute('aria-label', 'Search videos');
-  const year = el('select'); year.append(new Option('All years', ''));
+  const search = el('input'); search.placeholder = 'Search activities, places, years, people, spoken words…'; search.setAttribute('aria-label', 'Search videos');
+  const year = el('select'); year.setAttribute('aria-label', 'Filter by year'); year.append(new Option('All years', ''));
   [...new Set(videos.map(v => v.recorded_on?.slice(0, 4)).filter(Boolean))].sort().reverse().forEach(y => year.add(new Option(y, y)));
-  const event = el('select'); event.append(new Option('All events', ''));
+  const event = el('select'); event.setAttribute('aria-label', 'Filter by event or activity'); event.append(new Option('All events and activities', ''));
   [...new Set(videos.map(v => v.event).filter(Boolean))].sort().forEach(x => event.add(new Option(x, x)));
-  controls.append(search, year, event); main.append(controls);
+  const place = el('select'); place.setAttribute('aria-label', 'Filter by place'); place.append(new Option('All places', ''));
+  [...new Set(videos.flatMap(v => v.places || []).filter(Boolean))].sort().forEach(x => place.add(new Option(x, x)));
+  controls.append(search, year, event, place); main.append(controls);
   const count = el('p', 'muted'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
   const render = () => {
     const q = search.value.toLowerCase().trim();
-    const filtered = videos.filter(v => (!year.value || v.recorded_on?.startsWith(year.value)) && (!event.value || v.event === event.value));
-    const list = filtered.filter(v => !q || [v.title, v.description, v.event, ...v.people, ...v.places].join(' ').toLowerCase().includes(q));
+    const filtered = videos.filter(v => (!year.value || v.recorded_on?.startsWith(year.value)) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
+    const terms = q.split(/\s+/).filter(Boolean);
+    const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, v.recorded_on?.slice(0, 4), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
     const moments = q ? findClips(filtered, q) : [];
     count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching video${list.length === 1 ? '' : 's'}` : `${list.length} video${list.length === 1 ? '' : 's'}`;
     clear(clips); clear(grid);
@@ -115,11 +118,11 @@ function libraryView() {
       const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
       cover.setAttribute('aria-label', `Play ${video.title}`);
-      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', video.recorded_on?.slice(0, 4), video.event, ...video.people].filter(Boolean).join(' · ')));
+      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', video.recorded_on?.slice(0, 4), video.event, ...video.places, ...video.people].filter(Boolean).join(' · ')));
       card.append(cover, body); grid.append(card);
     }
   };
-  for (const control of [search, year, event]) control.addEventListener('input', render);
+  for (const control of [search, year, event, place]) control.addEventListener('input', render);
   render();
 }
 function time(seconds) { const n = Math.floor(seconds); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
@@ -219,7 +222,7 @@ function editor(video = null) {
   const main = layout();
   const top = el('div', 'section-head'); top.append(el('h1', '', video ? 'Edit video' : 'Upload video'), button('Back', manageView, 'subtle')); main.append(top);
   const form = el('form', 'editor');
-  form.append(field('Title', 'title', video?.title || ''), field('Description', 'description', video?.description || '', 'textarea'), field('Recorded on', 'recorded_on', video?.recorded_on || '', 'date'), field('Event', 'event', video?.event || ''), field('People (comma separated)', 'people', video?.people.join(', ') || ''), field('Places (comma separated)', 'places', video?.places.join(', ') || ''));
+  form.append(field('Title', 'title', video?.title || ''), field('What happens in this video? (e.g. basketball game, Christmas dinner, birthday cake)', 'description', video?.description || '', 'textarea'), field('Recorded on', 'recorded_on', video?.recorded_on || '', 'date'), field('Main event or activity (e.g. Basketball, Christmas, Birthday)', 'event', video?.event || ''), field('People (comma separated)', 'people', video?.people.join(', ') || ''), field('Places (comma separated, e.g. Chicago, Grandma’s house)', 'places', video?.places.join(', ') || ''));
   form.elements.namedItem('title').required = true;
   if (!video) { const file = field('MP4 file', 'file', '', 'file'); file.querySelector('input').accept = 'video/mp4,.mp4'; file.querySelector('input').required = true; form.prepend(file); }
   const transcript = field('Local Whisper transcript (SRT, VTT or JSON)', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.srt,.vtt,.json,text/vtt,application/json'; form.append(transcript);
