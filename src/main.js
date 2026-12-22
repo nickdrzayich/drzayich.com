@@ -1,0 +1,224 @@
+import { createClient } from '@supabase/supabase-js';
+
+const app = document.querySelector('#app');
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+let passwordLink = /type=(invite|recovery)/.test(location.hash);
+const supabase = url && key ? createClient(url, key, { auth: { detectSessionInUrl: true, persistSession: true } }) : null;
+let session = null, admin = false, videos = [], selected = null;
+const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
+const clear = node => node.replaceChildren();
+const formValue = (form, name) => form.elements.namedItem(name).value.trim();
+const split = value => value.split(',').map(x => x.trim()).filter(Boolean);
+const storageKey = file => `archive-upload:${file.name}:${file.size}:${file.lastModified}`;
+const message = (text, error = false) => { const box = document.querySelector('#message'); if (box) { box.textContent = text; box.className = error ? 'message error' : 'message'; } };
+
+async function api(path, method = 'GET', body) {
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  const response = await fetch(`/api/${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}) }, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+async function syncMediaSession() {
+  if (!session) return;
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  await fetch('/api/session', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+}
+function field(label, name, value = '', type = 'text') {
+  const wrap = el('label'); wrap.append(el('span', '', label));
+  const input = type === 'textarea' ? el('textarea') : el('input');
+  input.name = name; input.value = value; if (type !== 'textarea') input.type = type;
+  wrap.append(input); return wrap;
+}
+function button(text, fn, className = '') { const b = el('button', className, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
+function layout() {
+  clear(app);
+  const header = el('header');
+  const brand = el('div', 'brand', 'DRZAYICH FAMILY ARCHIVE');
+  const actions = el('div', 'header-actions');
+  if (session) { actions.append(el('span', 'identity', session.user.email)); actions.append(button('Sign out', async () => { await fetch('/api/session', { method: 'DELETE' }); await supabase.auth.signOut(); location.reload(); }, 'subtle')); }
+  header.append(brand, actions);
+  const main = el('main'); main.id = 'main';
+  const note = el('p', 'message'); note.id = 'message';
+  app.append(header, main, note);
+  return main;
+}
+function authView() {
+  const main = layout();
+  const box = el('section', 'auth-card');
+  box.append(el('p', 'eyebrow', 'PRIVATE FAMILY LIBRARY'), el('h1', '', 'Welcome home.'), el('p', 'muted', 'Sign in with your family invitation.'));
+  const form = el('form');
+  form.append(field('Email', 'email', '', 'email'), field('Password', 'password', '', 'password'));
+  form.elements.namedItem('email').required = true; form.elements.namedItem('password').required = true;
+  const submit = el('button', 'primary', 'Sign in'); submit.type = 'submit'; form.append(submit);
+  form.addEventListener('submit', async e => { e.preventDefault(); submit.disabled = true; const { error } = await supabase.auth.signInWithPassword({ email: formValue(form, 'email'), password: formValue(form, 'password') }); submit.disabled = false; if (error) message(error.message, true); });
+  box.append(form, button('Set or reset password', async () => { const email = formValue(form, 'email'); if (!email) return message('Enter your invited email address first.', true); const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin }); message(error ? error.message : 'Check your email for the private password link.', Boolean(error)); }, 'link'));
+  main.append(box);
+}
+function passwordView() {
+  const main = layout(); const box = el('section', 'auth-card');
+  box.append(el('h1', '', 'Set your password'));
+  const form = el('form'); form.append(field('New password (12 characters minimum)', 'password', '', 'password'));
+  const submit = el('button', 'primary', 'Save password'); submit.type = 'submit'; form.append(submit);
+  form.addEventListener('submit', async e => { e.preventDefault(); const password = formValue(form, 'password'); if (password.length < 12) return message('Use at least 12 characters.', true); const { error } = await supabase.auth.updateUser({ password }); if (error) return message(error.message, true); passwordLink = false; history.replaceState({}, '', '/'); await load(); });
+  box.append(form); main.append(box);
+}
+async function load() {
+  if (!supabase) { const main = layout(); main.append(el('p', 'error', 'Archive configuration is pending.')); return; }
+  session = (await supabase.auth.getSession()).data.session;
+  if (!session) return authView();
+  if (passwordLink) return passwordView();
+  const member = await supabase.from('family_members').select('user_id').eq('user_id', session.user.id).maybeSingle();
+  if (member.error) return message(member.error.message, true);
+  if (!member.data) { const main = layout(); main.append(el('h1', '', 'Invitation pending'), el('p', 'muted', 'Your account needs family access. Contact the archive administrator.')); return; }
+  const role = await supabase.from('archive_admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
+  admin = Boolean(role.data);
+  const result = await supabase.from('videos').select('*').order('created_at', { ascending: false });
+  if (result.error) { const main = layout(); main.append(el('p', 'error', result.error.message)); return; }
+  videos = result.data;
+  await syncMediaSession();
+  libraryView();
+}
+function libraryView() {
+  const main = layout();
+  const hero = el('section', 'hero'); hero.append(el('p', 'eyebrow', 'OUR FAMILY STORIES'), el('h1', '', 'A lifetime of memories.'), el('p', 'muted', 'Explore our private collection of family recordings.'));
+  if (admin) hero.append(button('Manage videos', () => adminView(), 'primary'));
+  main.append(hero);
+  const controls = el('div', 'filters');
+  const search = el('input'); search.placeholder = 'Search titles, people, places, transcript…'; search.setAttribute('aria-label', 'Search videos');
+  const year = el('select'); year.append(new Option('All years', ''));
+  [...new Set(videos.map(v => v.recorded_on?.slice(0, 4)).filter(Boolean))].sort().reverse().forEach(y => year.add(new Option(y, y)));
+  const event = el('select'); event.append(new Option('All events', ''));
+  [...new Set(videos.map(v => v.event).filter(Boolean))].sort().forEach(x => event.add(new Option(x, x)));
+  controls.append(search, year, event); main.append(controls);
+  const count = el('p', 'muted'); const grid = el('div', 'grid'); main.append(count, grid);
+  const render = () => {
+    const q = search.value.toLowerCase().trim();
+    const list = videos.filter(v => (!year.value || v.recorded_on?.startsWith(year.value)) && (!event.value || v.event === event.value) && (!q || [v.title, v.description, v.event, ...v.people, ...v.places, ...v.transcript.map(s => s.text)].join(' ').toLowerCase().includes(q)));
+    count.textContent = `${list.length} video${list.length === 1 ? '' : 's'}`; clear(grid);
+    if (!list.length) grid.append(el('p', 'empty', 'No matching videos yet.'));
+    for (const video of list) {
+      const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
+      if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
+      cover.setAttribute('aria-label', `Play ${video.title}`);
+      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.recorded_on?.slice(0, 4), video.event, ...video.people].filter(Boolean).join(' · ')));
+      card.append(cover, body); grid.append(card);
+    }
+  };
+  for (const control of [search, year, event]) control.addEventListener('input', render);
+  render();
+}
+function time(seconds) { const n = Math.floor(seconds); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
+function play(video) {
+  selected = video;
+  const dialog = el('dialog', 'player-dialog');
+  const top = el('div', 'dialog-top'); top.append(el('h2', '', video.title), button('Close', () => dialog.close(), 'subtle')); dialog.append(top);
+  const player = el('video'); player.controls = true; player.playsInline = true; player.preload = 'metadata'; player.src = `/api/media/${video.id}`; dialog.append(player);
+  const detail = el('p', 'muted', [video.recorded_on, video.event, ...video.people, ...video.places].filter(Boolean).join(' · ')); dialog.append(detail, el('p', '', video.description));
+  if (video.transcript.length) {
+    dialog.append(el('h3', '', 'Transcript'));
+    const lines = el('div', 'transcript');
+    for (const segment of video.transcript) lines.append(button(`${time(segment.start)}  ${segment.text}`, () => { player.currentTime = segment.start; player.play(); }, 'transcript-line'));
+    dialog.append(lines);
+  }
+  dialog.addEventListener('close', () => { player.pause(); dialog.remove(); selected = null; });
+  document.body.append(dialog); dialog.showModal();
+}
+function adminView() {
+  const main = layout();
+  const top = el('div', 'section-head'); top.append(el('h1', '', 'Manage videos'), button('Back to library', libraryView, 'subtle')); main.append(top);
+  const list = el('div', 'admin-list');
+  for (const video of videos) {
+    const row = el('div', 'admin-row'); row.append(el('div', '', `${video.title} · ${video.status}`), button('Edit', () => editor(video), 'subtle')); list.append(row);
+  }
+  main.append(list, button('Upload MP4', () => editor(), 'primary'));
+}
+async function thumbnail(file) {
+  return new Promise(resolve => {
+    const video = document.createElement('video'); const blobUrl = URL.createObjectURL(file);
+    video.preload = 'metadata'; video.muted = true; video.src = blobUrl;
+    const done = data => { URL.revokeObjectURL(blobUrl); resolve(data); };
+    video.onloadedmetadata = () => { video.currentTime = Math.min(1, Math.max(0, video.duration / 2)); };
+    video.onseeked = () => { const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 270; canvas.getContext('2d').drawImage(video, 0, 0, 480, 270); done(canvas.toDataURL('image/jpeg', .65)); };
+    video.onerror = () => done(null);
+    setTimeout(() => done(null), 10000);
+  });
+}
+function validateTranscript(content) {
+  const data = JSON.parse(content);
+  if (!Array.isArray(data) || data.some(s => !Number.isFinite(s.start) || !Number.isFinite(s.end) || s.start < 0 || s.end < s.start || typeof s.text !== 'string')) throw new Error('Transcript must be a Whisper segment array with start, end and text.');
+  return data.map(s => ({ start: s.start, end: s.end, text: s.text }));
+}
+function uploadPart(blob, state, number, onProgress) {
+  return new Promise(async (resolve, reject) => {
+    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    const xhr = new XMLHttpRequest();
+    const params = new URLSearchParams({ key: state.key, uploadId: state.uploadId, number: String(number) });
+    xhr.open('PUT', `/api/uploads/part?${params}`);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress(event.loaded); };
+    xhr.onload = () => { const result = JSON.parse(xhr.responseText || '{}'); xhr.status >= 200 && xhr.status < 300 ? resolve(result) : reject(new Error(result.error || 'Upload failed')); };
+    xhr.onerror = () => reject(new Error('Upload interrupted. Select the same file to resume.'));
+    xhr.send(blob);
+  });
+}
+async function upload(file, progress) {
+  if (!/\.mp4$/i.test(file.name) || file.size > 20 * 1024 ** 3) throw new Error('Choose an MP4 under 20 GB.');
+  const marker = storageKey(file);
+  let state = JSON.parse(localStorage.getItem(marker) || 'null');
+  if (!state) { state = { ...(await api('uploads/start', 'POST', { name: file.name, size: file.size })), parts: [] }; localStorage.setItem(marker, JSON.stringify(state)); }
+  if (state.completed) { progress(100); return state.key; }
+  const count = Math.ceil(file.size / state.partSize);
+  for (let number = 1; number <= count; number++) {
+    if (state.parts.some(p => p.partNumber === number)) continue;
+    const start = (number - 1) * state.partSize;
+    const chunk = file.slice(start, Math.min(file.size, start + state.partSize));
+    const part = await uploadPart(chunk, state, number, loaded => progress(Math.min(99, Math.round((start + loaded) / file.size * 100))));
+    state.parts.push(part); localStorage.setItem(marker, JSON.stringify(state));
+    progress(Math.min(99, Math.round(Math.min(file.size, start + chunk.size) / file.size * 100)));
+  }
+  await api('uploads/complete', 'POST', state);
+  state.completed = true; localStorage.setItem(marker, JSON.stringify(state)); progress(100);
+  return state.key;
+}
+function editor(video = null) {
+  const main = layout();
+  const top = el('div', 'section-head'); top.append(el('h1', '', video ? 'Edit video' : 'Upload video'), button('Back', adminView, 'subtle')); main.append(top);
+  const form = el('form', 'editor');
+  form.append(field('Title', 'title', video?.title || ''), field('Description', 'description', video?.description || '', 'textarea'), field('Recorded on', 'recorded_on', video?.recorded_on || '', 'date'), field('Event', 'event', video?.event || ''), field('People (comma separated)', 'people', video?.people.join(', ') || ''), field('Places (comma separated)', 'places', video?.places.join(', ') || ''));
+  form.elements.namedItem('title').required = true;
+  if (!video) { const file = field('MP4 file', 'file', '', 'file'); file.querySelector('input').accept = 'video/mp4,.mp4'; file.querySelector('input').required = true; form.prepend(file); }
+  const transcript = field('Whisper transcript JSON', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.json,application/json'; form.append(transcript);
+  const thumb = field('Custom thumbnail image (optional)', 'thumbnail', '', 'file'); thumb.querySelector('input').accept = 'image/jpeg,image/png,image/webp'; form.append(thumb);
+  const publish = el('label', 'checkbox'); const check = el('input'); check.type = 'checkbox'; check.checked = video?.status === 'published'; publish.append(check, el('span', '', 'Publish to family library')); form.append(publish);
+  const progress = el('progress'); progress.max = 100; progress.value = 0; progress.hidden = true; form.append(progress);
+  const submit = el('button', 'primary', video ? 'Save changes' : 'Upload video'); submit.type = 'submit'; form.append(submit); main.append(form);
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); submit.disabled = true;
+    try {
+      const file = form.elements.namedItem('file')?.files[0];
+      let objectKey = video?.object_key;
+      let image = video?.thumbnail_key || null;
+      if (file) { progress.hidden = false; image = await thumbnail(file); objectKey = await upload(file, percent => { progress.value = percent; message(`Uploading ${percent}%`); }); }
+      const imageFile = form.elements.namedItem('thumbnail').files[0];
+      if (imageFile) { if (imageFile.size > 150000) throw new Error('Thumbnail must be under 150 KB.'); image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(imageFile); }); }
+      let segments = video?.transcript || [];
+      const transcriptFile = form.elements.namedItem('transcript').files[0]; if (transcriptFile) segments = validateTranscript(await transcriptFile.text());
+      const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, status: check.checked ? 'published' : 'draft' };
+      const result = video ? await supabase.from('videos').update(data).eq('id', video.id) : await supabase.from('videos').insert({ ...data, created_by: session.user.id });
+      if (result.error) throw result.error;
+      if (file) localStorage.removeItem(storageKey(file));
+      message('Video saved.'); await load();
+    } catch (error) { message(error.message, true); submit.disabled = false; }
+  });
+}
+if (supabase) {
+  supabase.auth.onAuthStateChange((event, current) => {
+    session = current;
+    if (event === 'PASSWORD_RECOVERY') passwordView();
+    else if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED') setTimeout(() => load().catch(e => message(e.message, true)), 0);
+  });
+  load().catch(e => message(e.message, true));
+} else load();

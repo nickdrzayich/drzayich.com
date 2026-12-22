@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.dev.vars
+.env
+.env.local
+.wrangler/
+*.mp4
+*.mov
+*.m4v
+*.srt
+*.vtt
+.dry-run/

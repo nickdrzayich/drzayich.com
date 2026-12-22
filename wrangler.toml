@@ -1,0 +1,12 @@
+name = "drzayich-family-archive"
+main = "worker/index.js"
+compatibility_date = "2025-08-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[[r2_buckets]]
+binding = "VIDEOS"
+bucket_name = "drzayich-family-archive-private"
