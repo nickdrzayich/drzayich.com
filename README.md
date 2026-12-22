@@ -28,13 +28,7 @@ The current `main` branch is live on GitHub Pages. **Do not merge this branch un
 
 ## GitHub Pages
 
-The branch is pushed and has a draft PR. GitHub account `jdrzayich` has Write access but GitHub rejected Actions configuration with HTTP 403. A repository admin must grant Admin access or configure these settings. Under **Settings → Secrets and variables → Actions → Variables**, set:
-
-- `VITE_SUPABASE_URL`: Supabase project URL
-- `VITE_SUPABASE_ANON_KEY`: Supabase publishable / anon key
-- `VITE_API_BASE_URL`: deployed Worker `https://...workers.dev` origin
-
-Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The [Pages workflow](.github/workflows/pages.yml) builds the site with those public values and deploys it after merge to `main`. These values are public by design; Supabase row level security and Worker authorization protect private data.
+The branch is pushed and has a draft PR. The [Pages workflow](.github/workflows/pages.yml) reads the public Supabase and Worker addresses from [`.env.production`](.env.production). These values are public by design; Supabase row level security and Worker authorization protect private data. The repository owner must set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** before merging the PR. The workflow then builds and deploys the site on `main`.
 
 ## One-video pilot
 
