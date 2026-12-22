@@ -78,6 +78,7 @@ async function load() {
   libraryView();
 }
 function libraryView() {
+  const yearOf = video => video.recorded_on?.slice(0, 4) || video.title?.match(/\b(?:19|20)\d{2}\b/)?.[0] || '';
   const main = layout();
   const hero = el('section', 'hero'); hero.append(el('p', 'eyebrow', 'OUR FAMILY STORIES'), el('h1', '', 'A lifetime of memories.'), el('p', 'muted', 'Explore our private collection of family recordings.'));
   hero.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
@@ -85,7 +86,7 @@ function libraryView() {
   const controls = el('div', 'filters');
   const search = el('input'); search.placeholder = 'Search activities, places, years, people, spoken words…'; search.setAttribute('aria-label', 'Search videos');
   const year = el('select'); year.setAttribute('aria-label', 'Filter by year'); year.append(new Option('All years', ''));
-  [...new Set(videos.map(v => v.recorded_on?.slice(0, 4)).filter(Boolean))].sort().reverse().forEach(y => year.add(new Option(y, y)));
+  [...new Set(videos.map(yearOf).filter(Boolean))].sort().reverse().forEach(y => year.add(new Option(y, y)));
   const event = el('select'); event.setAttribute('aria-label', 'Filter by event or activity'); event.append(new Option('All events and activities', ''));
   [...new Set(videos.map(v => v.event).filter(Boolean))].sort().forEach(x => event.add(new Option(x, x)));
   const place = el('select'); place.setAttribute('aria-label', 'Filter by place'); place.append(new Option('All places', ''));
@@ -94,9 +95,9 @@ function libraryView() {
   const count = el('p', 'muted'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
   const render = () => {
     const q = search.value.toLowerCase().trim();
-    const filtered = videos.filter(v => (!year.value || v.recorded_on?.startsWith(year.value)) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
+    const filtered = videos.filter(v => (!year.value || yearOf(v) === year.value) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
     const terms = q.split(/\s+/).filter(Boolean);
-    const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, v.recorded_on?.slice(0, 4), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
+    const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, yearOf(v), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
     const moments = q ? findClips(filtered, q) : [];
     count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching video${list.length === 1 ? '' : 's'}` : `${list.length} video${list.length === 1 ? '' : 's'}`;
     clear(clips); clear(grid);
@@ -118,7 +119,7 @@ function libraryView() {
       const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
       cover.setAttribute('aria-label', `Play ${video.title}`);
-      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', video.recorded_on?.slice(0, 4), video.event, ...video.places, ...video.people].filter(Boolean).join(' · ')));
+      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', yearOf(video), video.event, ...video.places, ...video.people].filter(Boolean).join(' · ')));
       card.append(cover, body); grid.append(card);
     }
   };

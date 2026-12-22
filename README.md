@@ -39,7 +39,7 @@ The branch is pushed and has a draft PR. The [Pages workflow](.github/workflows/
 
 ## Finding videos by context
 
-When uploading or editing a video, enter the recording date, main event or activity, and places. Describe visible events in **What happens in this video?** (for example, basketball, Christmas dinner, or a birthday cake). The library can filter by year, event or activity, and place, and can combine metadata words in search (for example, `basketball 1998`). Whisper transcribes speech; it cannot identify silent visual activities. Searchable spoken-word clips require a timestamped transcript. Context fields currently describe the whole video, not individual time ranges.
+When uploading or editing a video, enter the recording date when known, main event or activity, and confirmed places. If only the year is known, put it in the title and leave the exact date blank; the year filter recognizes years in titles. Describe visible events in **What happens in this video?** (for example, basketball, Christmas dinner, or a birthday cake). The library can filter by year, event or activity, and place, and can combine metadata words in search (for example, `basketball 1998`). Whisper transcribes speech; it cannot identify silent visual activities. Searchable spoken-word clips require a timestamped transcript. Context fields currently describe the whole video, not individual time ranges.
 
 ## Local development
 
