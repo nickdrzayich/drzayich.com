@@ -21,14 +21,14 @@ The current `main` branch is live on GitHub Pages. **Do not merge this branch un
 
 ## Cloudflare
 
-1. In the account that will store the videos, create an R2 bucket named `drzayich-family-archive-private`. Leave public access **off**. The Worker is the only path to objects.
+1. The Worker deployment workflow creates an R2 bucket named `drzayich-family-archive-private` if it does not exist. Leave public access **off**; do not attach an R2 public URL or custom domain. The Worker is the only path to objects.
 2. Deploy `worker/index.js` using [`wrangler.toml`](wrangler.toml). The Worker needs `VIDEOS` bound to the R2 bucket plus four secrets: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `FRONTEND_ORIGIN` (`https://drzayich.com`), and a random 32-byte `MEDIA_SIGNING_KEY`.
-3. The optional [Worker workflow](.github/workflows/worker.yml) runs manually after the GitHub repository owner adds GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs Cloudflare account permissions **Workers: Admin** and **Workers R2 Storage: Edit** for this account only. The workflow creates a new signing key on each run; this invalidates any outstanding playback links for up to five minutes. The repository owner must review the workflow before adding credentials.
+3. The optional [Worker workflow](.github/workflows/worker.yml) runs manually after the GitHub repository owner adds GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs Cloudflare account permissions **Workers: Admin** and **Workers R2 Storage: Edit** for this account only. The workflow creates the private bucket if needed and a new signing key on each run; a new key invalidates any outstanding playback links for up to five minutes. The repository owner must review the workflow before adding credentials.
 4. Record the deployed `https://...workers.dev` URL. Test that anonymous media requests return 401 and invited non-admin uploads return 403. Confirm the bucket remains private.
 
 ## GitHub Pages
 
-The repository owner must give the developer write access before this branch can be pushed. Under **Settings → Secrets and variables → Actions → Variables**, set:
+The branch is pushed and has a draft PR. GitHub account `jdrzayich` has Write access but GitHub rejected Actions configuration with HTTP 403. A repository admin must grant Admin access or configure these settings. Under **Settings → Secrets and variables → Actions → Variables**, set:
 
 - `VITE_SUPABASE_URL`: Supabase project URL
 - `VITE_SUPABASE_ANON_KEY`: Supabase publishable / anon key
