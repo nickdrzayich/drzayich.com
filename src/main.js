@@ -79,7 +79,7 @@ async function load() {
 function libraryView() {
   const main = layout();
   const hero = el('section', 'hero'); hero.append(el('p', 'eyebrow', 'OUR FAMILY STORIES'), el('h1', '', 'A lifetime of memories.'), el('p', 'muted', 'Explore our private collection of family recordings.'));
-  if (admin) hero.append(button('Manage videos', () => adminView(), 'primary'));
+  hero.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
   main.append(hero);
   const controls = el('div', 'filters');
   const search = el('input'); search.placeholder = 'Search titles, people, places, transcript…'; search.setAttribute('aria-label', 'Search videos');
@@ -98,7 +98,7 @@ function libraryView() {
       const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
       cover.setAttribute('aria-label', `Play ${video.title}`);
-      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.recorded_on?.slice(0, 4), video.event, ...video.people].filter(Boolean).join(' · ')));
+      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', video.recorded_on?.slice(0, 4), video.event, ...video.people].filter(Boolean).join(' · ')));
       card.append(cover, body); grid.append(card);
     }
   };
@@ -130,12 +130,21 @@ async function play(video) {
   dialog.addEventListener('close', () => { clearInterval(refresh); player.pause(); dialog.remove(); selected = null; });
   document.body.append(dialog); dialog.showModal();
 }
-function adminView() {
+async function downloadVideo(video) {
+  try {
+    const result = await api(`playback/${video.id}`);
+    location.assign(`${result.url}&download=1`);
+  } catch (error) { message(error.message, true); }
+}
+function manageView() {
   const main = layout();
-  const top = el('div', 'section-head'); top.append(el('h1', '', 'Manage videos'), button('Back to library', libraryView, 'subtle')); main.append(top);
+  const top = el('div', 'section-head'); top.append(el('h1', '', admin ? 'Manage videos' : 'My uploads'), button('Back to library', libraryView, 'subtle')); main.append(top);
   const list = el('div', 'admin-list');
-  for (const video of videos) {
-    const row = el('div', 'admin-row'); row.append(el('div', '', `${video.title} · ${video.status}`), button('Edit', () => editor(video), 'subtle')); list.append(row);
+  const editable = admin ? videos : videos.filter(video => video.created_by === session.user.id && video.status === 'draft');
+  for (const video of editable) {
+    const row = el('div', 'admin-row'); row.append(el('div', '', `${video.title} · ${video.status}`), button('Edit', () => editor(video), 'subtle'));
+    if (admin) row.append(button('Download MP4 for local transcription', () => downloadVideo(video), 'subtle'));
+    list.append(row);
   }
   main.append(list, button('Upload MP4', () => editor(), 'primary'));
 }
@@ -185,14 +194,16 @@ async function upload(file, progress) {
 }
 function editor(video = null) {
   const main = layout();
-  const top = el('div', 'section-head'); top.append(el('h1', '', video ? 'Edit video' : 'Upload video'), button('Back', adminView, 'subtle')); main.append(top);
+  const top = el('div', 'section-head'); top.append(el('h1', '', video ? 'Edit video' : 'Upload video'), button('Back', manageView, 'subtle')); main.append(top);
   const form = el('form', 'editor');
   form.append(field('Title', 'title', video?.title || ''), field('Description', 'description', video?.description || '', 'textarea'), field('Recorded on', 'recorded_on', video?.recorded_on || '', 'date'), field('Event', 'event', video?.event || ''), field('People (comma separated)', 'people', video?.people.join(', ') || ''), field('Places (comma separated)', 'places', video?.places.join(', ') || ''));
   form.elements.namedItem('title').required = true;
   if (!video) { const file = field('MP4 file', 'file', '', 'file'); file.querySelector('input').accept = 'video/mp4,.mp4'; file.querySelector('input').required = true; form.prepend(file); }
   const transcript = field('Local Whisper transcript (SRT, VTT or JSON)', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.srt,.vtt,.json,text/vtt,application/json'; form.append(transcript);
   const thumb = field('Custom thumbnail image (optional)', 'thumbnail', '', 'file'); thumb.querySelector('input').accept = 'image/jpeg,image/png,image/webp'; form.append(thumb);
-  const publish = el('label', 'checkbox'); const check = el('input'); check.type = 'checkbox'; check.checked = video?.status === 'published'; publish.append(check, el('span', '', 'Publish to family library')); form.append(publish);
+  let check = null;
+  if (admin) { const publish = el('label', 'checkbox'); check = el('input'); check.type = 'checkbox'; check.checked = video?.status === 'published'; publish.append(check, el('span', '', 'Publish to family library')); form.append(publish); }
+  else form.append(el('p', 'muted', 'Your upload stays private as a draft until an archive admin publishes it.'));
   const progress = el('progress'); progress.max = 100; progress.value = 0; progress.hidden = true; form.append(progress);
   const submit = el('button', 'primary', video ? 'Save changes' : 'Upload video'); submit.type = 'submit'; form.append(submit); main.append(form);
   form.addEventListener('submit', async e => {
@@ -206,7 +217,7 @@ function editor(video = null) {
       if (imageFile) { if (imageFile.size > 150000) throw new Error('Thumbnail must be under 150 KB.'); image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(imageFile); }); }
       let segments = video?.transcript || [];
       const transcriptFile = form.elements.namedItem('transcript').files[0]; if (transcriptFile) segments = parseTranscript(await transcriptFile.text(), transcriptFile.name);
-      const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, status: check.checked ? 'published' : 'draft' };
+      const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, status: check?.checked ? 'published' : 'draft' };
       const result = video ? await supabase.from('videos').update(data).eq('id', video.id) : await supabase.from('videos').insert({ ...data, created_by: session.user.id });
       if (result.error) throw result.error;
       if (file) localStorage.removeItem(storageKey(file));
