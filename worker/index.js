@@ -42,8 +42,8 @@ async function supabaseRows(env, user, table, query) {
   if (!response.ok) throw new Error(`Supabase ${table}: ${response.status}`);
   return response.json();
 }
-async function isAdmin(env, user) {
-  const rows = await supabaseRows(env, user, 'archive_admins', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
+async function isFamilyMember(env, user) {
+  const rows = await supabaseRows(env, user, 'family_members', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
   return rows.length === 1;
 }
 function validUpload(body) {
@@ -75,6 +75,7 @@ async function handle(request, env) {
     const obj = await env.VIDEOS.get(ticket.key, { range: request.headers });
     if (!obj) return fail('Video unavailable', 404);
     const headers = new Headers({ ...privateHeaders, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' });
+    if (url.searchParams.get('download') === '1') headers.set('Content-Disposition', `attachment; filename="${id}.mp4"`);
     headers.set('ETag', obj.httpEtag);
     if (obj.range) {
       headers.set('Content-Range', `bytes ${obj.range.offset}-${obj.range.offset + obj.range.length - 1}/${obj.size}`);
@@ -94,7 +95,7 @@ async function handle(request, env) {
     return json({ url: `${url.origin}/api/media/${id}?ticket=${await makeTicket(env, rows[0])}` });
   }
   if (!path.startsWith('/api/uploads/')) return fail('Not found', 404);
-  if (!(await isAdmin(env, user))) return fail('Admin access required', 403);
+  if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
   if (path === '/api/uploads/start' && request.method === 'POST') {
     const body = await request.json();
     if (!validUpload(body)) return fail('Choose an MP4 under 20 GB', 400);

@@ -30,13 +30,27 @@ test('browser preflight allows only the family site', async () => {
   assert.equal(response.status, 204);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://drzayich.com');
 });
-test('non-admin family member cannot start an upload', async () => {
+test('uninvited account cannot start an upload', async () => {
   const previous = globalThis.fetch;
   globalThis.fetch = async url => String(url).includes('/auth/v1/user')
     ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' }) : Response.json([]);
   try {
     const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'family.mp4', size: 100 }) }), env);
     assert.equal(response.status, 403);
+  } finally { globalThis.fetch = previous; }
+});
+test('invited family member can start a private upload', async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' }) : Response.json([{ user_id: videoId }]);
+  try {
+    const uploadEnv = { ...env, VIDEOS: { createMultipartUpload: async key => {
+      assert.match(key, /^videos\/[0-9a-f-]{36}\.mp4$/);
+      return { uploadId: 'private-upload' };
+    } } };
+    const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'family.mp4', size: 100 }) }), uploadEnv);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).uploadId, 'private-upload');
   } finally { globalThis.fetch = previous; }
 });
 test('a member can get a short-lived playback link', async () => {
@@ -56,5 +70,7 @@ test('a member can get a short-lived playback link', async () => {
     const mediaResponse = await worker.fetch(new Request(ticketUrl), mediaEnv);
     assert.equal(mediaResponse.status, 200);
     assert.equal(mediaResponse.headers.get('Content-Type'), 'video/mp4');
+    const downloadResponse = await worker.fetch(new Request(`${ticketUrl}&download=1`), mediaEnv);
+    assert.match(downloadResponse.headers.get('Content-Disposition'), /attachment/);
   } finally { globalThis.fetch = previous; }
 });

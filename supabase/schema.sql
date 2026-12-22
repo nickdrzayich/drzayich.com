@@ -46,18 +46,42 @@ alter table public.family_members enable row level security;
 alter table public.archive_admins enable row level security;
 alter table public.videos enable row level security;
 
+drop policy if exists "members see own membership" on public.family_members;
 create policy "members see own membership" on public.family_members for select to authenticated
   using (user_id = auth.uid() and active);
+drop policy if exists "admins see own role" on public.archive_admins;
 create policy "admins see own role" on public.archive_admins for select to authenticated
   using (user_id = auth.uid() and public.is_family_member());
+drop policy if exists "members see published videos" on public.videos;
 create policy "members see published videos" on public.videos for select to authenticated
-  using (public.is_family_member() and (status = 'published' or public.is_archive_admin()));
+  using (public.is_family_member() and (status = 'published' or public.is_archive_admin() or created_by = auth.uid()));
+drop policy if exists "admins add videos" on public.videos;
 create policy "admins add videos" on public.videos for insert to authenticated
-  with check (public.is_archive_admin() and created_by = auth.uid());
+  with check (public.is_family_member() and created_by = auth.uid() and (status = 'draft' or public.is_archive_admin()));
+drop policy if exists "admins edit videos" on public.videos;
 create policy "admins edit videos" on public.videos for update to authenticated
-  using (public.is_archive_admin()) with check (public.is_archive_admin());
+  using (public.is_archive_admin() or (public.is_family_member() and created_by = auth.uid() and status = 'draft'))
+  with check (public.is_archive_admin() or (public.is_family_member() and created_by = auth.uid() and status = 'draft'));
+drop policy if exists "admins delete videos" on public.videos;
 create policy "admins delete videos" on public.videos for delete to authenticated
   using (public.is_archive_admin());
+
+create or replace function public.protect_video_identity() returns trigger
+language plpgsql as $$
+begin
+  if current_user = 'authenticated' and not public.is_archive_admin() and
+    (new.object_key is distinct from old.object_key or
+     new.created_by is distinct from old.created_by or
+     new.status is distinct from old.status) then
+    raise exception 'Only an archive admin can change video ownership or publication';
+  end if;
+  new.updated_at = now();
+  return new;
+end;
+$$;
+drop trigger if exists protect_video_identity on public.videos;
+create trigger protect_video_identity before update on public.videos
+  for each row execute function public.protect_video_identity();
 
 grant select on public.family_members, public.archive_admins to authenticated;
 grant select, insert, update, delete on public.videos to authenticated;
