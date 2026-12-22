@@ -34,7 +34,7 @@ The branch is pushed and has a draft PR. The [Pages workflow](.github/workflows/
 
 1. Use one family-approved MP4. Invite only the archive owner and one test family member.
 2. Sign in as admin, upload it as a **draft**, and verify progress, thumbnail, metadata editing, seeking, and resume after an interrupted upload.
-3. To add timestamped Whisper captions, run `python3 scripts/whisper.py reviewed.mp4 transcript.json` on a trusted computer with `ffmpeg` and `OPENAI_API_KEY`, then import the JSON. This sends extracted audio to OpenAI. Review the text before publishing. Compatible locally generated Whisper JSON also works.
+3. To add timestamped Whisper captions, run `python3 scripts/whisper.py reviewed.mp4 transcript.json` on a trusted computer with `ffmpeg`, `ffprobe`, and `OPENAI_API_KEY`, then import the JSON. Long audio is processed in 20-minute chunks and timestamps are joined back to the full video. This sends extracted audio to OpenAI. Review the text before publishing. Compatible locally generated Whisper JSON also works.
 4. Publish it, verify transcript search and playback as the test member, then sign out. Playback links expire after five minutes; an already issued link remains valid until expiry. Confirm the Worker rejects the expired link. Only then upload the remaining videos.
 
 ## Local development
