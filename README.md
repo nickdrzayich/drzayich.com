@@ -35,7 +35,7 @@ The branch is pushed and has a draft PR. The [Pages workflow](.github/workflows/
 1. Use one family-approved MP4. Invite only the archive owner and one test family member.
 2. Sign in as admin, upload it as a **draft**, and verify progress, thumbnail, metadata editing, seeking, and resume after an interrupted upload.
 3. For uploads from other relatives, an admin can choose **Download MP4 for local transcription** in **Manage videos**. Run a local Whisper app on the admin's trusted computer and export timestamped SRT, VTT, or Whisper JSON. In **Manage videos → Edit**, select that file under **Local Whisper transcript** and save the draft. Other family members do not need Whisper installed. Audio stays on the admin's computer. Review the text before publishing. The optional `scripts/whisper.py` uses the OpenAI API instead and sends extracted audio to OpenAI; do not use it without explicit permission for that video.
-4. Publish it, verify transcript search and playback as the test member, then sign out. Playback links expire after five minutes; an already issued link remains valid until expiry. Confirm the Worker rejects the expired link. Only then upload the remaining videos.
+4. Publish it, search for a spoken phrase as the test member, and use **Play clip** to hear the matching timestamped excerpt. **Watch full video from here** continues past the excerpt. Then sign out. Playback links expire after five minutes; an already issued link remains valid until expiry. Confirm the Worker rejects the expired link. Only then upload the remaining videos.
 
 ## Local development
 
