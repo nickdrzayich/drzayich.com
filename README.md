@@ -41,6 +41,12 @@ The branch is pushed and has a draft PR. The [Pages workflow](.github/workflows/
 
 When uploading or editing a video, enter the recording date when known, main event or activity, and confirmed places. If only the year is known, put it in the title and leave the exact date blank; the year filter recognizes years in titles. Describe visible events in **What happens in this video?** (for example, basketball, Christmas dinner, or a birthday cake). The library can filter by year, event or activity, and place, and can combine metadata words in search (for example, `basketball 1998`). Whisper transcribes speech; it cannot identify silent visual activities. Searchable spoken-word clips require a timestamped transcript. Context fields currently describe the whole video, not individual time ranges.
 
+### Private visual scene indexing on a Mac
+
+For activity clips, `scripts/visual_index.py` samples one frame every 30 seconds and sends it only to Ollama at `127.0.0.1` on the same computer. It writes a timestamped JSON scene index. It does not upload video, frames, or audio to an online AI service. Model labels are suggestions and must be reviewed before importing; sparse sampling can miss short events or give approximate boundaries. It does not identify people or exact locations.
+
+On the archive owner's M1 Pro Mac, install ffmpeg and Ollama from their official sources, then download a local vision model with `ollama pull qwen2.5vl:3b`. Run `python3 scripts/visual_index.py "/path/to/original.mp4" "/path/to/private-scenes.json"` from a copy of this repository. The script can resume after interruption using the same output path. Review and correct the JSON on the Mac. Then use **Manage videos → Edit → Reviewed local visual scene index (JSON)** to import it. A matched scene will appear as **Visual scene → Play clip**, with the existing private R2 playback protection. Do not place the JSON in the public GitHub repository or a public folder.
+
 ## Local development
 
 Copy `.env.example` to `.env.local` with the public Supabase values and Worker URL. Run `npm ci` and `npm run dev`. Run `npm run check`, `npm run build`, and `npx wrangler deploy --dry-run` before deployment.

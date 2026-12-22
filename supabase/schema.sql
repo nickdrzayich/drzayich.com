@@ -23,10 +23,12 @@ create table if not exists public.videos (
   thumbnail_key text,
   status text not null default 'draft' check (status in ('draft', 'published')),
   transcript jsonb not null default '[]'::jsonb check (jsonb_typeof(transcript) = 'array'),
+  visual_segments jsonb not null default '[]'::jsonb check (jsonb_typeof(visual_segments) = 'array'),
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.videos add column if not exists visual_segments jsonb not null default '[]'::jsonb check (jsonb_typeof(visual_segments) = 'array');
 create index if not exists videos_status_created_idx on public.videos(status, created_at desc);
 
 create or replace function public.is_family_member() returns boolean
