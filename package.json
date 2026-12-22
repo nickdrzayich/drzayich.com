@@ -6,7 +6,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "check": "node --test tests/*.test.js",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy:api": "wrangler deploy"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0"

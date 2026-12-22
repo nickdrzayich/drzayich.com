@@ -2,15 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 
+const videoId = '00000000-0000-4000-8000-000000000000';
+const videoKey = `videos/${videoId}.mp4`;
 const env = {
   SUPABASE_URL: 'https://example.supabase.co', SUPABASE_ANON_KEY: 'public',
-  ASSETS: { fetch: async () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } }) },
+  FRONTEND_ORIGIN: 'https://drzayich.com', MEDIA_SIGNING_KEY: 'test-key-abcdefghijklmnopqrstuvwxyz123456',
   VIDEOS: { get: async () => { throw new Error('private object should not be read'); } }
 };
 const request = (path, options = {}) => new Request(`https://archive.example${path}`, options);
+const auth = { Authorization: `Bearer x.${btoa(JSON.stringify({ exp: 9999999999 }))}.x` };
 
-test('private media rejects anonymous requests before reading R2', async () => {
-  const response = await worker.fetch(request('/api/media/00000000-0000-4000-8000-000000000000'), env);
+test('private media rejects unsigned requests before reading R2', async () => {
+  const response = await worker.fetch(request(`/api/media/${videoId}`), env);
   assert.equal(response.status, 401);
   assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
 });
@@ -19,24 +22,39 @@ test('uploads reject anonymous requests', async () => {
   assert.equal(response.status, 401);
 });
 test('cross origin API requests are rejected', async () => {
-  const response = await worker.fetch(request('/api/session', { method: 'POST', headers: { Origin: 'https://other.example' } }), env);
+  const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: { Origin: 'https://other.example' } }), env);
   assert.equal(response.status, 403);
 });
-test('static shell forbids indexing and frames', async () => {
-  const response = await worker.fetch(request('/'), env);
-  assert.match(response.headers.get('X-Robots-Tag'), /noindex/);
-  assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+test('browser preflight allows only the family site', async () => {
+  const response = await worker.fetch(request('/api/uploads/part', { method: 'OPTIONS', headers: { Origin: 'https://drzayich.com' } }), env);
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://drzayich.com');
 });
-
 test('non-admin family member cannot start an upload', async () => {
   const previous = globalThis.fetch;
-  globalThis.fetch = async url => {
-    if (String(url).includes('/auth/v1/user')) return Response.json({ id: '00000000-0000-4000-8000-000000000001', email_confirmed_at: '2026-01-01' });
-    return Response.json([]);
-  };
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' }) : Response.json([]);
   try {
-    const token = `x.${btoa(JSON.stringify({ exp: 9999999999 }))}.x`;
-    const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ name: 'family.mp4', size: 100 }) }), env);
+    const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'family.mp4', size: 100 }) }), env);
     assert.equal(response.status, 403);
+  } finally { globalThis.fetch = previous; }
+});
+test('a member can get a short-lived playback link', async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' }) : Response.json([{ id: videoId, object_key: videoKey }]);
+  try {
+    const response = await worker.fetch(request(`/api/playback/${videoId}`, { headers: { ...auth, Origin: 'https://drzayich.com' } }), env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://drzayich.com');
+    const ticketUrl = (await response.json()).url;
+    assert.match(ticketUrl, /^https:\/\/archive\.example\/api\/media\//);
+    const mediaEnv = { ...env, VIDEOS: { get: async key => {
+      assert.equal(key, videoKey);
+      return { body: new Blob(['video']).stream(), size: 5, httpEtag: '"video"' };
+    } } };
+    const mediaResponse = await worker.fetch(new Request(ticketUrl), mediaEnv);
+    assert.equal(mediaResponse.status, 200);
+    assert.equal(mediaResponse.headers.get('Content-Type'), 'video/mp4');
   } finally { globalThis.fetch = previous; }
 });

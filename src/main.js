@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 const app = document.querySelector('#app');
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const apiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
 let passwordLink = /type=(invite|recovery)/.test(location.hash);
 const supabase = url && key ? createClient(url, key, { auth: { detectSessionInUrl: true, persistSession: true } }) : null;
 let session = null, admin = false, videos = [], selected = null;
@@ -15,15 +16,10 @@ const message = (text, error = false) => { const box = document.querySelector('#
 
 async function api(path, method = 'GET', body) {
   const token = (await supabase.auth.getSession()).data.session?.access_token;
-  const response = await fetch(`/api/${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}) }, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
+  const response = await fetch(`${apiBase}/api/${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}) }, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
-}
-async function syncMediaSession() {
-  if (!session) return;
-  const token = (await supabase.auth.getSession()).data.session?.access_token;
-  await fetch('/api/session', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
 }
 function field(label, name, value = '', type = 'text') {
   const wrap = el('label'); wrap.append(el('span', '', label));
@@ -37,7 +33,7 @@ function layout() {
   const header = el('header');
   const brand = el('div', 'brand', 'DRZAYICH FAMILY ARCHIVE');
   const actions = el('div', 'header-actions');
-  if (session) { actions.append(el('span', 'identity', session.user.email)); actions.append(button('Sign out', async () => { await fetch('/api/session', { method: 'DELETE' }); await supabase.auth.signOut(); location.reload(); }, 'subtle')); }
+  if (session) { actions.append(el('span', 'identity', session.user.email)); actions.append(button('Sign out', async () => { await supabase.auth.signOut(); location.reload(); }, 'subtle')); }
   header.append(brand, actions);
   const main = el('main'); main.id = 'main';
   const note = el('p', 'message'); note.id = 'message';
@@ -65,7 +61,7 @@ function passwordView() {
   box.append(form); main.append(box);
 }
 async function load() {
-  if (!supabase) { const main = layout(); main.append(el('p', 'error', 'Archive configuration is pending.')); return; }
+  if (!supabase || !apiBase) { const main = layout(); main.append(el('p', 'error', 'Archive configuration is pending.')); return; }
   session = (await supabase.auth.getSession()).data.session;
   if (!session) return authView();
   if (passwordLink) return passwordView();
@@ -77,7 +73,6 @@ async function load() {
   const result = await supabase.from('videos').select('*').order('created_at', { ascending: false });
   if (result.error) { const main = layout(); main.append(el('p', 'error', result.error.message)); return; }
   videos = result.data;
-  await syncMediaSession();
   libraryView();
 }
 function libraryView() {
@@ -110,11 +105,20 @@ function libraryView() {
   render();
 }
 function time(seconds) { const n = Math.floor(seconds); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
-function play(video) {
+async function play(video) {
   selected = video;
   const dialog = el('dialog', 'player-dialog');
   const top = el('div', 'dialog-top'); top.append(el('h2', '', video.title), button('Close', () => dialog.close(), 'subtle')); dialog.append(top);
-  const player = el('video'); player.controls = true; player.playsInline = true; player.preload = 'metadata'; player.src = `/api/media/${video.id}`; dialog.append(player);
+  const player = el('video'); player.controls = true; player.playsInline = true; player.preload = 'metadata'; dialog.append(player);
+  const renew = async () => {
+    const position = player.currentTime || 0, wasPlaying = !player.paused;
+    try {
+      player.src = (await api(`playback/${video.id}`)).url;
+      if (position) player.addEventListener('loadedmetadata', () => { player.currentTime = position; if (wasPlaying) player.play(); }, { once: true });
+    } catch (error) { message(error.message, true); }
+  };
+  await renew();
+  const refresh = setInterval(renew, 4 * 60 * 1000);
   const detail = el('p', 'muted', [video.recorded_on, video.event, ...video.people, ...video.places].filter(Boolean).join(' · ')); dialog.append(detail, el('p', '', video.description));
   if (video.transcript.length) {
     dialog.append(el('h3', '', 'Transcript'));
@@ -122,7 +126,7 @@ function play(video) {
     for (const segment of video.transcript) lines.append(button(`${time(segment.start)}  ${segment.text}`, () => { player.currentTime = segment.start; player.play(); }, 'transcript-line'));
     dialog.append(lines);
   }
-  dialog.addEventListener('close', () => { player.pause(); dialog.remove(); selected = null; });
+  dialog.addEventListener('close', () => { clearInterval(refresh); player.pause(); dialog.remove(); selected = null; });
   document.body.append(dialog); dialog.showModal();
 }
 function adminView() {
@@ -155,7 +159,7 @@ function uploadPart(blob, state, number, onProgress) {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
     const xhr = new XMLHttpRequest();
     const params = new URLSearchParams({ key: state.key, uploadId: state.uploadId, number: String(number) });
-    xhr.open('PUT', `/api/uploads/part?${params}`);
+    xhr.open('PUT', `${apiBase}/api/uploads/part?${params}`);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress(event.loaded); };

@@ -1,47 +1,48 @@
 # Drzayich Family Archive
 
-Private family video library built with a Cloudflare Worker, private Cloudflare R2 bucket, and Supabase Auth/Postgres. The public frontend bundle contains no footage or credentials. Published video metadata is visible only to active family members. Drafts and upload controls are visible only to archive admins.
+GitHub Pages hosts the public sign-in shell at `drzayich.com`. Supabase Auth and Postgres protect family accounts and metadata. A Cloudflare Worker verifies family membership, issues five-minute playback links, and streams private MP4 objects from R2. The Worker uses a separate `workers.dev` address for the video API. No DNS transfer or change is needed for this architecture.
 
 ## Deployment gate
 
-The existing `main` branch is served by GitHub Pages at `drzayich.com`. **Do not merge or point the domain at this Worker until the Supabase project, private R2 bucket, invitations, and one reviewed test video are verified.** A code deployment alone does not make the current public GitHub Pages site private. Never commit `.env`, `.dev.vars`, media, transcript files, or service role credentials.
+The current `main` branch is live on GitHub Pages. **Do not merge this branch until Supabase, the private R2 bucket, the Worker API, and one reviewed family video have passed the pilot.** The frontend requires a GitHub Pages Actions build. Never commit credentials, MP4s, transcript files, `.env`, or `.dev.vars`. R2 must have no public bucket URL or custom domain.
 
-## Set up Supabase
+## Supabase
 
-1. Create a project. In **Authentication → Providers → Email**, disable public signups. Set the site URL to `https://drzayich.com` and allow `https://drzayich.com` as a redirect URL. Keep email confirmation enabled. Configure an SMTP provider for family invitations and password resets.
-2. Run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor. Copy the **project URL** and **publishable / anon key**. This key is safe for browser use because all tables have row level security. Never use the service role key in this app.
-3. Invite the archive owner in **Authentication → Users → Invite user**. Find their user ID. In the SQL editor run, substituting the ID:
+1. Create a project. In **Authentication → Providers → Email**, disable public signups. Set the site URL and allowed redirect URL to `https://drzayich.com`. Keep email confirmation enabled and configure SMTP for invitations and password resets.
+2. Run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor. Copy the project URL and publishable / anon key. Row level security protects all application tables. Never use the service role key in the frontend or Worker.
+3. Invite the owner in **Authentication → Users → Invite user**. Find their user ID and run:
 
    ```sql
    insert into public.family_members (user_id, display_name) values ('OWNER_USER_UUID', 'Archive owner');
    insert into public.archive_admins (user_id) values ('OWNER_USER_UUID');
    ```
 
-4. For each family member, use **Invite user** and add their user ID to `family_members`. Do not add them to `archive_admins` unless they should manage the archive. To revoke access, set `active = false` and revoke their Supabase Auth sessions.
+4. Invite each family member and add their user ID to `family_members`. Grant `archive_admins` only to people who should manage videos. To revoke access, set `active = false` and revoke their Supabase Auth sessions.
 
-## Set up Cloudflare
+## Cloudflare
 
-1. Create an R2 bucket named `drzayich-family-archive-private`. Leave public access and custom domains **off**. The Worker is the only path to R2 objects.
-2. From this repository, run `npm ci` and set the following environment values for the build:
+1. In the account that will store the videos, create an R2 bucket named `drzayich-family-archive-private`. Leave public access **off**. The Worker is the only path to objects.
+2. Deploy `worker/index.js` using [`wrangler.toml`](wrangler.toml). The Worker needs `VIDEOS` bound to the R2 bucket plus four secrets: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `FRONTEND_ORIGIN` (`https://drzayich.com`), and a random 32-byte `MEDIA_SIGNING_KEY`.
+3. The optional [Worker workflow](.github/workflows/worker.yml) runs manually after the GitHub repository owner adds GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs Cloudflare account permissions **Workers: Admin** and **Workers R2 Storage: Edit** for this account only. The workflow creates a new signing key on each run; this invalidates any outstanding playback links for up to five minutes. The repository owner must review the workflow before adding credentials.
+4. Record the deployed `https://...workers.dev` URL. Test that anonymous media requests return 401 and invited non-admin uploads return 403. Confirm the bucket remains private.
 
-   ```sh
-   export VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
-   export VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_PUBLISHABLE_KEY
-   npm run build
-   ```
+## GitHub Pages
 
-3. Set Worker variables `SUPABASE_URL` and `SUPABASE_ANON_KEY` to those same public values. Configure the R2 binding in `wrangler.toml`, then run `npx wrangler deploy`. Keep the generated workers.dev URL private during the pilot. Configure the Cloudflare zone and route `drzayich.com/*` to this Worker only after the pilot passes. Remove the GitHub Pages custom domain or disable Pages for this repository as part of cutover. Check DNS and the route before announcing the site.
-4. Test that an anonymous request to `/api/media/<video-id>` returns 401, and that an invited non-admin cannot call `/api/uploads/start` (403). Confirm R2 public access is disabled. Review Supabase Auth settings and policies after any configuration change.
+The repository owner must give the developer write access before this branch can be pushed. Under **Settings → Secrets and variables → Actions → Variables**, set:
 
-The Worker checks each token with Supabase Auth and checks admin status through row level security. It sets a short lived, HttpOnly, Secure, SameSite cookie for native MP4 playback, and clears it on sign out. Browser uploads use 16 MiB R2 multipart chunks. Completed chunks are saved in this browser so the same local file can be selected to resume after an interruption. Avoid clearing browser storage until the upload finishes. Unfinished R2 multipart uploads should be cleaned up periodically in Cloudflare.
+- `VITE_SUPABASE_URL`: Supabase project URL
+- `VITE_SUPABASE_ANON_KEY`: Supabase publishable / anon key
+- `VITE_API_BASE_URL`: deployed Worker `https://...workers.dev` origin
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The [Pages workflow](.github/workflows/pages.yml) builds the site with those public values and deploys it after merge to `main`. These values are public by design; Supabase row level security and Worker authorization protect private data.
 
 ## One-video pilot
 
-1. Use a family-approved MP4 with consent to store it. Invite only the archive owner and one test family member.
-2. Sign in as admin, upload the file as a **draft**, and verify progress, a thumbnail, metadata editing, and playback seeking. Interrupt an upload once and select the same file to verify resume.
-3. To add timestamped Whisper captions, run `python3 scripts/whisper.py reviewed.mp4 transcript.json` on a trusted computer with `ffmpeg` and `OPENAI_API_KEY`, then import the JSON in the admin editor. This sends extracted audio to OpenAI. Review the text for names and sensitive content before publishing. The app also accepts compatible timestamped JSON produced by a local Whisper installation.
-4. Publish the video, sign in as the test family member, verify search including transcript text and playback, then sign out and verify playback returns 401. Only then proceed with the remaining videos and domain cutover.
+1. Use one family-approved MP4. Invite only the archive owner and one test family member.
+2. Sign in as admin, upload it as a **draft**, and verify progress, thumbnail, metadata editing, seeking, and resume after an interrupted upload.
+3. To add timestamped Whisper captions, run `python3 scripts/whisper.py reviewed.mp4 transcript.json` on a trusted computer with `ffmpeg` and `OPENAI_API_KEY`, then import the JSON. This sends extracted audio to OpenAI. Review the text before publishing. Compatible locally generated Whisper JSON also works.
+4. Publish it, verify transcript search and playback as the test member, then sign out. Playback links expire after five minutes; an already issued link remains valid until expiry. Confirm the Worker rejects the expired link. Only then upload the remaining videos.
 
 ## Local development
 
-Copy `.env.example` to `.env.local` with the public Supabase values. Run `npm ci` then `npm run dev`. The full private API needs a Cloudflare Worker and R2 binding. Run `npm run check`, `npm run build`, and `npx wrangler deploy --dry-run` before deployment.
+Copy `.env.example` to `.env.local` with the public Supabase values and Worker URL. Run `npm ci` and `npm run dev`. Run `npm run check`, `npm run build`, and `npx wrangler deploy --dry-run` before deployment.

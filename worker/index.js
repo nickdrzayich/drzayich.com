@@ -1,31 +1,44 @@
 const MAX_VIDEO_BYTES = 20 * 1024 * 1024 * 1024;
 const PART_BYTES = 16 * 1024 * 1024;
-const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...headers, 'Content-Type': 'application/json' } });
+const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...privateHeaders, 'Content-Type': 'application/json' } });
 const fail = (message, status) => json({ error: message }, status);
-const safe = fn => async (...args) => { try { return await fn(...args); } catch (error) { console.error(error); return fail('Server error', 500); } };
+const bytes = text => new TextEncoder().encode(text);
+const base64url = input => btoa(String.fromCharCode(...new Uint8Array(input))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromBase64url = input => Uint8Array.from(atob(input.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
-async function identity(request, env, allowCookie = false) {
-  const bearer = request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1];
-  const cookie = allowCookie ? request.headers.get('Cookie')?.match(/(?:^|; )archive_session=([^;]+)/)?.[1] : null;
-  const token = bearer || (cookie && decodeURIComponent(cookie));
-  if (!token || !env.SUPABASE_URL) return null;
+async function signer(env) {
+  return crypto.subtle.importKey('raw', bytes(env.MEDIA_SIGNING_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+async function makeTicket(env, video) {
+  const payload = base64url(bytes(JSON.stringify({ id: video.id, key: video.object_key, exp: Math.floor(Date.now() / 1000) + 300 })));
+  const signature = base64url(await crypto.subtle.sign('HMAC', await signer(env), bytes(payload)));
+  return `${payload}.${signature}`;
+}
+async function readTicket(env, token, id) {
+  if (!token || token.length > 2000) return null;
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra) return null;
   try {
-    const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-      headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) return null;
-    const account = await response.json();
-    if (!account.id || !account.email_confirmed_at) return null;
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    return { id: account.id, token, exp: payload.exp };
+    const valid = await crypto.subtle.verify('HMAC', await signer(env), fromBase64url(signature), bytes(payload));
+    if (!valid) return null;
+    const data = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
+    if (data.id !== id || !/^videos\/[0-9a-f-]{36}\.mp4$/.test(data.key) || !Number.isSafeInteger(data.exp) || data.exp < Date.now() / 1000) return null;
+    return data;
   } catch { return null; }
 }
-
+async function identity(request, env) {
+  const token = request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1];
+  if (!token || !env.SUPABASE_URL) return null;
+  try {
+    const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` } });
+    if (!response.ok) return null;
+    const account = await response.json();
+    return account.id && account.email_confirmed_at ? { id: account.id, token } : null;
+  } catch { return null; }
+}
 async function supabaseRows(env, user, table, query) {
-  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}?${query}`, {
-    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${user.token}`, Accept: 'application/json' }
-  });
+  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}?${query}`, { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${user.token}`, Accept: 'application/json' } });
   if (!response.ok) throw new Error(`Supabase ${table}: ${response.status}`);
   return response.json();
 }
@@ -33,54 +46,52 @@ async function isAdmin(env, user) {
   const rows = await supabaseRows(env, user, 'archive_admins', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
   return rows.length === 1;
 }
-function cors(request) {
-  const origin = request.headers.get('Origin');
-  return !origin || origin === new URL(request.url).origin;
-}
 function validUpload(body) {
   return body && typeof body.name === 'string' && /\.mp4$/i.test(body.name) && Number.isSafeInteger(body.size) && body.size > 0 && body.size <= MAX_VIDEO_BYTES;
 }
-const handler = safe(async (request, env) => {
+function addCors(response, request, env) {
+  const origin = request.headers.get('Origin');
+  if (!origin || origin !== env.FRONTEND_ORIGIN) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+  headers.set('Vary', 'Origin');
+  return new Response(response.body, { status: response.status, headers });
+}
+async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (!path.startsWith('/api/')) {
-    const response = await env.ASSETS.fetch(request);
-    const h = new Headers(response.headers);
-    h.set('X-Content-Type-Options', 'nosniff');
-    h.set('Referrer-Policy', 'no-referrer');
-    h.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
-    h.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
-    return new Response(response.body, { status: response.status, headers: h });
-  }
-  if (!cors(request)) return fail('Origin rejected', 403);
-  if (path === '/api/session' && request.method === 'DELETE') {
-    return new Response(null, { status: 204, headers: { ...headers, 'Set-Cookie': 'archive_session=; Path=/api/media; Max-Age=0; HttpOnly; Secure; SameSite=Strict' } });
-  }
-  if (!env.VIDEOS || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return fail('Archive is not configured', 503);
-  const user = await identity(request, env, path.startsWith('/api/media/'));
-  if (!user) return fail('Sign in required', 401);
-  if (path === '/api/session' && request.method === 'POST') {
-    const maxAge = Math.max(0, Math.min(3300, (user.exp || 0) - Math.floor(Date.now() / 1000)));
-    return new Response(null, { status: 204, headers: { ...headers, 'Set-Cookie': `archive_session=${encodeURIComponent(user.token)}; Path=/api/media; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict` } });
-  }
+  if (!path.startsWith('/api/')) return fail('Not found', 404);
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== env.FRONTEND_ORIGIN) return fail('Origin rejected', 403);
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
+  if (!env.VIDEOS || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !env.MEDIA_SIGNING_KEY || !env.FRONTEND_ORIGIN) return fail('Archive is not configured', 503);
   if (path.startsWith('/api/media/') && request.method === 'GET') {
     const id = path.slice('/api/media/'.length);
     if (!/^[0-9a-f-]{36}$/i.test(id)) return fail('Invalid video', 400);
-    const rows = await supabaseRows(env, user, 'videos', `id=eq.${encodeURIComponent(id)}&select=object_key,status`);
-    if (rows.length !== 1) return fail('Video not found', 404);
-    const obj = await env.VIDEOS.get(rows[0].object_key, { range: request.headers });
+    const ticket = await readTicket(env, url.searchParams.get('ticket'), id);
+    if (!ticket) return fail('Playback link expired', 401);
+    const obj = await env.VIDEOS.get(ticket.key, { range: request.headers });
     if (!obj) return fail('Video unavailable', 404);
-    const h = new Headers({ ...headers, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' });
-    obj.writeHttpMetadata(h);
-    h.set('Content-Type', 'video/mp4');
-    h.set('ETag', obj.httpEtag);
+    const headers = new Headers({ ...privateHeaders, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' });
+    headers.set('ETag', obj.httpEtag);
     if (obj.range) {
-      h.set('Content-Range', `bytes ${obj.range.offset}-${obj.range.offset + obj.range.length - 1}/${obj.size}`);
-      h.set('Content-Length', String(obj.range.length));
-      return new Response(obj.body, { status: 206, headers: h });
+      headers.set('Content-Range', `bytes ${obj.range.offset}-${obj.range.offset + obj.range.length - 1}/${obj.size}`);
+      headers.set('Content-Length', String(obj.range.length));
+      return new Response(obj.body, { status: 206, headers });
     }
-    h.set('Content-Length', String(obj.size));
-    return new Response(obj.body, { headers: h });
+    headers.set('Content-Length', String(obj.size));
+    return new Response(obj.body, { headers });
+  }
+  const user = await identity(request, env);
+  if (!user) return fail('Sign in required', 401);
+  if (path.startsWith('/api/playback/') && request.method === 'GET') {
+    const id = path.slice('/api/playback/'.length);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return fail('Invalid video', 400);
+    const rows = await supabaseRows(env, user, 'videos', `id=eq.${encodeURIComponent(id)}&select=id,object_key`);
+    if (rows.length !== 1) return fail('Video not found', 404);
+    return json({ url: `${url.origin}/api/media/${id}?ticket=${await makeTicket(env, rows[0])}` });
   }
   if (!path.startsWith('/api/uploads/')) return fail('Not found', 404);
   if (!(await isAdmin(env, user))) return fail('Admin access required', 403);
@@ -98,8 +109,7 @@ const handler = safe(async (request, env) => {
     if (!/^videos\/[0-9a-f-]{36}\.mp4$/.test(key || '') || !uploadId || !Number.isSafeInteger(number) || number < 1 || number > 2500) return fail('Invalid upload', 400);
     const length = Number(request.headers.get('Content-Length'));
     if (!Number.isSafeInteger(length) || length <= 0 || length > PART_BYTES) return fail('Invalid chunk size', 400);
-    const upload = env.VIDEOS.resumeMultipartUpload(key, uploadId);
-    const part = await upload.uploadPart(number, request.body);
+    const part = await env.VIDEOS.resumeMultipartUpload(key, uploadId).uploadPart(number, request.body);
     return json({ partNumber: part.partNumber, etag: part.etag });
   }
   if (path === '/api/uploads/complete' && request.method === 'POST') {
@@ -117,5 +127,8 @@ const handler = safe(async (request, env) => {
     return json({ ok: true });
   }
   return fail('Not found', 404);
-});
-export default { fetch: handler };
+}
+export default { fetch: async (request, env) => {
+  try { return addCors(await handle(request, env), request, env); }
+  catch (error) { console.error(error); return addCors(fail('Server error', 500), request, env); }
+} };
