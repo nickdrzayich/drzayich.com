@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { parseTranscript } from './transcript.js';
 
 const app = document.querySelector('#app');
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -149,11 +150,6 @@ async function thumbnail(file) {
     setTimeout(() => done(null), 10000);
   });
 }
-function validateTranscript(content) {
-  const data = JSON.parse(content);
-  if (!Array.isArray(data) || data.some(s => !Number.isFinite(s.start) || !Number.isFinite(s.end) || s.start < 0 || s.end < s.start || typeof s.text !== 'string')) throw new Error('Transcript must be a Whisper segment array with start, end and text.');
-  return data.map(s => ({ start: s.start, end: s.end, text: s.text }));
-}
 function uploadPart(blob, state, number, onProgress) {
   return new Promise(async (resolve, reject) => {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
@@ -194,7 +190,7 @@ function editor(video = null) {
   form.append(field('Title', 'title', video?.title || ''), field('Description', 'description', video?.description || '', 'textarea'), field('Recorded on', 'recorded_on', video?.recorded_on || '', 'date'), field('Event', 'event', video?.event || ''), field('People (comma separated)', 'people', video?.people.join(', ') || ''), field('Places (comma separated)', 'places', video?.places.join(', ') || ''));
   form.elements.namedItem('title').required = true;
   if (!video) { const file = field('MP4 file', 'file', '', 'file'); file.querySelector('input').accept = 'video/mp4,.mp4'; file.querySelector('input').required = true; form.prepend(file); }
-  const transcript = field('Whisper transcript JSON', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.json,application/json'; form.append(transcript);
+  const transcript = field('Local Whisper transcript (SRT, VTT or JSON)', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.srt,.vtt,.json,text/vtt,application/json'; form.append(transcript);
   const thumb = field('Custom thumbnail image (optional)', 'thumbnail', '', 'file'); thumb.querySelector('input').accept = 'image/jpeg,image/png,image/webp'; form.append(thumb);
   const publish = el('label', 'checkbox'); const check = el('input'); check.type = 'checkbox'; check.checked = video?.status === 'published'; publish.append(check, el('span', '', 'Publish to family library')); form.append(publish);
   const progress = el('progress'); progress.max = 100; progress.value = 0; progress.hidden = true; form.append(progress);
@@ -209,7 +205,7 @@ function editor(video = null) {
       const imageFile = form.elements.namedItem('thumbnail').files[0];
       if (imageFile) { if (imageFile.size > 150000) throw new Error('Thumbnail must be under 150 KB.'); image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(imageFile); }); }
       let segments = video?.transcript || [];
-      const transcriptFile = form.elements.namedItem('transcript').files[0]; if (transcriptFile) segments = validateTranscript(await transcriptFile.text());
+      const transcriptFile = form.elements.namedItem('transcript').files[0]; if (transcriptFile) segments = parseTranscript(await transcriptFile.text(), transcriptFile.name);
       const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, status: check.checked ? 'published' : 'draft' };
       const result = video ? await supabase.from('videos').update(data).eq('id', video.id) : await supabase.from('videos').insert({ ...data, created_by: session.user.id });
       if (result.error) throw result.error;
