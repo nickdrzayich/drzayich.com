@@ -101,25 +101,27 @@ function libraryView() {
     const moments = q ? findClips(filtered, q) : [];
     count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching video${list.length === 1 ? '' : 's'}` : `${list.length} video${list.length === 1 ? '' : 's'}`;
     clear(clips); clear(grid);
+    if (q && list.length && !moments.length) clips.append(el('p', 'muted', 'These videos match their title or description. No timestamped spoken line or visual scene matches this search, so an exact clip is not available yet.'));
     if (moments.length) {
       clips.append(el('h2', 'results-heading', 'Moments in videos'));
       const clipList = el('div', 'clip-list');
       for (const match of moments.slice(0, 50)) {
         const item = el('article', 'clip-result');
-        const detail = el('div'); detail.append(el('h3', '', match.video.title), el('p', 'muted', `${time(match.start)}–${time(match.end)} · ${match.segment.text}`));
+        const detail = el('div'); detail.append(el('h3', '', match.video.title), el('p', 'muted', `${match.source === 'scene' ? 'Visual scene' : 'Spoken line'} · ${time(match.start)}–${time(match.end)} · ${match.segment.text}`));
         item.append(detail, button('Play clip', () => play(match.video, match), 'primary'));
         clipList.append(item);
       }
       clips.append(clipList);
       if (moments.length > 50) clips.append(el('p', 'muted', 'Showing the first 50 moments. Refine your search to see others.'));
     }
-    videosHeading.textContent = list.length ? (q ? 'Videos' : 'Library') : '';
+    videosHeading.textContent = list.length ? (q ? 'Matching videos' : 'Library') : '';
     if (!list.length && !moments.length) grid.append(el('p', 'empty', 'No matching videos or moments yet.'));
     for (const video of list) {
       const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
       cover.setAttribute('aria-label', `Play ${video.title}`);
       const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', yearOf(video), video.event, ...video.places, ...video.people].filter(Boolean).join(' · ')));
+      if (q && video.description) body.append(el('p', 'muted', video.description.length > 220 ? `${video.description.slice(0, 217)}…` : video.description));
       card.append(cover, body); grid.append(card);
     }
   };
@@ -227,6 +229,7 @@ function editor(video = null) {
   form.elements.namedItem('title').required = true;
   if (!video) { const file = field('MP4 file', 'file', '', 'file'); file.querySelector('input').accept = 'video/mp4,.mp4'; file.querySelector('input').required = true; form.prepend(file); }
   const transcript = field('Local Whisper transcript (SRT, VTT or JSON)', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.srt,.vtt,.json,text/vtt,application/json'; form.append(transcript);
+  const scenes = field('Reviewed local visual scene index (JSON)', 'visual_segments', '', 'file'); scenes.querySelector('input').accept = '.json,application/json'; form.append(scenes);
   const thumb = field('Custom thumbnail image (optional)', 'thumbnail', '', 'file'); thumb.querySelector('input').accept = 'image/jpeg,image/png,image/webp'; form.append(thumb);
   let check = null;
   if (admin) { const publish = el('label', 'checkbox'); check = el('input'); check.type = 'checkbox'; check.checked = video?.status === 'published'; publish.append(check, el('span', '', 'Publish to family library')); form.append(publish); }
@@ -244,7 +247,9 @@ function editor(video = null) {
       if (imageFile) { if (imageFile.size > 150000) throw new Error('Thumbnail must be under 150 KB.'); image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(imageFile); }); }
       let segments = video?.transcript || [];
       const transcriptFile = form.elements.namedItem('transcript').files[0]; if (transcriptFile) segments = parseTranscript(await transcriptFile.text(), transcriptFile.name);
-      const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, status: check?.checked ? 'published' : 'draft' };
+      let visualSegments = video?.visual_segments || [];
+      const sceneFile = form.elements.namedItem('visual_segments').files[0]; if (sceneFile) visualSegments = parseTranscript(await sceneFile.text(), sceneFile.name);
+      const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, visual_segments: visualSegments, status: check?.checked ? 'published' : 'draft' };
       const result = video ? await supabase.from('videos').update(data).eq('id', video.id) : await supabase.from('videos').insert({ ...data, created_by: session.user.id });
       if (result.error) throw result.error;
       if (file) localStorage.removeItem(storageKey(file));

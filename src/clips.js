@@ -3,12 +3,14 @@ export function findClips(videos, query) {
   if (!terms.length) return [];
   const matches = [];
   for (const video of videos) {
-    for (const segment of video.transcript || []) {
-      const text = segment.text.toLocaleLowerCase();
-      if (!terms.every(term => text.includes(term))) continue;
-      const start = Math.max(0, segment.start - 4);
-      const end = Math.max(start + 12, segment.end + 4);
-      matches.push({ video, segment, start, end: Math.min(end, start + 45) });
+    for (const [source, segments] of [['speech', video.transcript || []], ['scene', video.visual_segments || []]]) {
+      for (const segment of segments) {
+        const text = segment.text.toLocaleLowerCase();
+        if (!terms.every(term => text.includes(term))) continue;
+        const start = Math.max(0, segment.start - (source === 'speech' ? 4 : 0));
+        const end = Math.max(start + 12, segment.end + (source === 'speech' ? 4 : 0));
+        matches.push({ video, segment, source, start, end: Math.min(end, start + 45) });
+      }
     }
   }
   return matches;
