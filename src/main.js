@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseTranscript } from './transcript.js';
+import { findClips } from './clips.js';
 
 const app = document.querySelector('#app');
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -88,12 +89,28 @@ function libraryView() {
   const event = el('select'); event.append(new Option('All events', ''));
   [...new Set(videos.map(v => v.event).filter(Boolean))].sort().forEach(x => event.add(new Option(x, x)));
   controls.append(search, year, event); main.append(controls);
-  const count = el('p', 'muted'); const grid = el('div', 'grid'); main.append(count, grid);
+  const count = el('p', 'muted'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
   const render = () => {
     const q = search.value.toLowerCase().trim();
-    const list = videos.filter(v => (!year.value || v.recorded_on?.startsWith(year.value)) && (!event.value || v.event === event.value) && (!q || [v.title, v.description, v.event, ...v.people, ...v.places, ...v.transcript.map(s => s.text)].join(' ').toLowerCase().includes(q)));
-    count.textContent = `${list.length} video${list.length === 1 ? '' : 's'}`; clear(grid);
-    if (!list.length) grid.append(el('p', 'empty', 'No matching videos yet.'));
+    const filtered = videos.filter(v => (!year.value || v.recorded_on?.startsWith(year.value)) && (!event.value || v.event === event.value));
+    const list = filtered.filter(v => !q || [v.title, v.description, v.event, ...v.people, ...v.places].join(' ').toLowerCase().includes(q));
+    const moments = q ? findClips(filtered, q) : [];
+    count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching video${list.length === 1 ? '' : 's'}` : `${list.length} video${list.length === 1 ? '' : 's'}`;
+    clear(clips); clear(grid);
+    if (moments.length) {
+      clips.append(el('h2', 'results-heading', 'Moments in videos'));
+      const clipList = el('div', 'clip-list');
+      for (const match of moments.slice(0, 50)) {
+        const item = el('article', 'clip-result');
+        const detail = el('div'); detail.append(el('h3', '', match.video.title), el('p', 'muted', `${time(match.start)}–${time(match.end)} · ${match.segment.text}`));
+        item.append(detail, button('Play clip', () => play(match.video, match), 'primary'));
+        clipList.append(item);
+      }
+      clips.append(clipList);
+      if (moments.length > 50) clips.append(el('p', 'muted', 'Showing the first 50 moments. Refine your search to see others.'));
+    }
+    videosHeading.textContent = list.length ? (q ? 'Videos' : 'Library') : '';
+    if (!list.length && !moments.length) grid.append(el('p', 'empty', 'No matching videos or moments yet.'));
     for (const video of list) {
       const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
@@ -106,16 +123,22 @@ function libraryView() {
   render();
 }
 function time(seconds) { const n = Math.floor(seconds); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
-async function play(video) {
+async function play(video, clip = null) {
   selected = video;
   const dialog = el('dialog', 'player-dialog');
   const top = el('div', 'dialog-top'); top.append(el('h2', '', video.title), button('Close', () => dialog.close(), 'subtle')); dialog.append(top);
   const player = el('video'); player.controls = true; player.playsInline = true; player.preload = 'metadata'; dialog.append(player);
+  if (clip) {
+    const clipBar = el('div', 'clip-bar');
+    clipBar.append(el('span', '', `Clip ${time(clip.start)}–${time(clip.end)}`), button('Watch full video from here', () => { clip = null; player.play(); clipBar.remove(); }, 'subtle'));
+    dialog.append(clipBar);
+    player.addEventListener('timeupdate', () => { if (clip && player.currentTime >= clip.end) player.pause(); });
+  }
   const renew = async () => {
     const position = player.currentTime || 0, wasPlaying = !player.paused;
     try {
       player.src = (await api(`playback/${video.id}`)).url;
-      if (position) player.addEventListener('loadedmetadata', () => { player.currentTime = position; if (wasPlaying) player.play(); }, { once: true });
+      player.addEventListener('loadedmetadata', () => { player.currentTime = position || clip?.start || 0; if (wasPlaying || clip) player.play().catch(() => {}); }, { once: true });
     } catch (error) { message(error.message, true); }
   };
   await renew();
