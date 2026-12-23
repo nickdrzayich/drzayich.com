@@ -80,47 +80,71 @@ async function load() {
 function libraryView() {
   const yearsOf = video => [...new Set([video.recorded_on?.slice(0, 4), ...(video.title?.match(/\b(?:19|20)\d{2}\b/g) || [])].filter(Boolean))];
   const main = layout();
-  const hero = el('section', 'hero'); hero.append(el('p', 'eyebrow', 'OUR FAMILY STORIES'), el('h1', '', 'A lifetime of memories.'), el('p', 'muted', 'Explore our private collection of family recordings.'));
-  hero.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
+  main.classList.add('library-main');
+  const hero = el('section', 'hero');
+  const heroCopy = el('div', 'hero-copy');
+  heroCopy.append(el('p', 'eyebrow', 'THE DRZAYICH COLLECTION'), el('h1', '', 'Our stories, in motion.'), el('p', 'hero-description', 'Every family recording, every familiar voice, and the moments worth finding again.'));
+  const searchWrap = el('label', 'archive-search');
+  searchWrap.append(el('span', 'search-icon', '⌕'));
+  const search = el('input'); search.placeholder = 'Search every DVD for people, places, words, or moments'; search.setAttribute('aria-label', 'Search across all DVDs');
+  searchWrap.append(search); heroCopy.append(searchWrap, el('p', 'search-hint', 'Searches video details, spoken words, and indexed visual scenes across the collection.'));
+  const heroActions = el('div', 'hero-actions');
+  heroActions.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
+  heroCopy.append(heroActions); hero.append(heroCopy);
+  const featured = videos.find(v => v.status === 'published');
+  if (featured) {
+    const spotlight = el('div', 'hero-spotlight');
+    if (featured.thumbnail_key?.startsWith('data:image/')) spotlight.style.backgroundImage = `linear-gradient(90deg, #11171430, #11171480), url("${featured.thumbnail_key}")`;
+    const spotlightText = el('div', 'spotlight-copy');
+    spotlightText.append(el('p', 'eyebrow', 'FEATURED DVD'), el('h2', '', featured.title), el('p', '', [yearsOf(featured).join('–'), featured.event].filter(Boolean).join(' · ')));
+    spotlightText.append(button('Watch video', () => play(featured), 'spotlight-play'));
+    spotlight.append(spotlightText); hero.append(spotlight);
+  }
   main.append(hero);
+  const browseHeader = el('div', 'browse-header');
+  const browseTitle = el('div'); browseTitle.append(el('p', 'eyebrow', 'BROWSE'), el('h2', '', 'The collection'));
   const controls = el('div', 'filters');
-  const search = el('input'); search.placeholder = 'Search activities, places, years, people, spoken words…'; search.setAttribute('aria-label', 'Search videos');
   const year = el('select'); year.setAttribute('aria-label', 'Filter by year'); year.append(new Option('All years', ''));
   [...new Set(videos.flatMap(yearsOf))].sort().reverse().forEach(y => year.add(new Option(y, y)));
   const event = el('select'); event.setAttribute('aria-label', 'Filter by event or activity'); event.append(new Option('All events and activities', ''));
   [...new Set(videos.map(v => v.event).filter(Boolean))].sort().forEach(x => event.add(new Option(x, x)));
   const place = el('select'); place.setAttribute('aria-label', 'Filter by place'); place.append(new Option('All places', ''));
   [...new Set(videos.flatMap(v => v.places || []).filter(Boolean))].sort().forEach(x => place.add(new Option(x, x)));
-  controls.append(search, year, event, place); main.append(controls);
-  const count = el('p', 'muted'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
+  controls.append(year, event, place); browseHeader.append(browseTitle, controls); main.append(browseHeader);
+  const count = el('p', 'result-count'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
   const render = () => {
     const q = search.value.toLowerCase().trim();
+    hero.classList.toggle('search-active', Boolean(q));
     const filtered = videos.filter(v => (!year.value || yearsOf(v).includes(year.value)) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
     const terms = q.split(/\s+/).filter(Boolean);
     const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, ...yearsOf(v), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
     const moments = q ? findClips(filtered, q) : [];
-    count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching video${list.length === 1 ? '' : 's'}` : `${list.length} video${list.length === 1 ? '' : 's'}`;
+    count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching DVD${list.length === 1 ? '' : 's'}` : `${list.length} DVD${list.length === 1 ? '' : 's'}`;
     clear(clips); clear(grid);
     if (q && list.length && !moments.length) clips.append(el('p', 'muted', 'These videos match their title or description. No timestamped spoken line or visual scene matches this search, so an exact clip is not available yet.'));
     if (moments.length) {
-      clips.append(el('h2', 'results-heading', 'Moments in videos'));
+      clips.append(el('h2', 'results-heading', 'Matching moments'));
       const clipList = el('div', 'clip-list');
       for (const match of moments.slice(0, 50)) {
         const item = el('article', 'clip-result');
-        const detail = el('div'); detail.append(el('h3', '', match.video.title), el('p', 'muted', `${match.source === 'scene' ? 'Visual scene' : 'Spoken line'} · ${time(match.start)}–${time(match.end)} · ${match.segment.text}`));
-        item.append(detail, button('Play clip', () => play(match.video, match), 'primary'));
+        const detail = el('div', 'clip-detail');
+        const clipMeta = el('p', 'clip-meta', `${match.source === 'scene' ? 'VISUAL SCENE' : 'SPOKEN LINE'}  ·  ${time(match.start)}–${time(match.end)}`);
+        detail.append(clipMeta, el('h3', '', match.video.title), el('p', 'clip-excerpt', match.segment.text));
+        item.append(detail, button('Play moment', () => play(match.video, match), 'clip-play'));
         clipList.append(item);
       }
       clips.append(clipList);
       if (moments.length > 50) clips.append(el('p', 'muted', 'Showing the first 50 moments. Refine your search to see others.'));
     }
-    videosHeading.textContent = list.length ? (q ? 'Matching videos' : 'Library') : '';
+    videosHeading.textContent = list.length ? (q ? 'Matching DVDs' : 'All DVDs') : '';
     if (!list.length && !moments.length) grid.append(el('p', 'empty', 'No matching videos or moments yet.'));
     for (const video of list) {
-      const card = el('article', 'card'); const cover = button('▶', () => play(video), 'cover');
+      const card = el('article', 'card'); const cover = button('', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
       cover.setAttribute('aria-label', `Play ${video.title}`);
-      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [video.status === 'draft' ? 'Draft' : '', yearsOf(video).join('–'), video.event, ...video.places, ...video.people].filter(Boolean).join(' · ')));
+      cover.append(el('span', 'cover-play'));
+      if (video.status === 'draft') cover.append(el('span', 'draft-badge', 'DRAFT'));
+      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [yearsOf(video).join('–'), video.event, ...video.places].filter(Boolean).join(' · ')));
       if (q && video.description) body.append(el('p', 'muted', video.description.length > 220 ? `${video.description.slice(0, 217)}…` : video.description));
       card.append(cover, body); grid.append(card);
     }
