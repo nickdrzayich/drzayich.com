@@ -8,8 +8,8 @@ const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const apiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
 let passwordLink = /type=(invite|recovery)/.test(location.hash);
 const supabase = url && key ? createClient(url, key, { auth: { detectSessionInUrl: true, persistSession: true } }) : null;
-let session = null, admin = false, videos = [], selected = null;
-let heroPhotoUrl = null;
+let session = null, admin = false, videos = [], photos = [], selected = null;
+let photoUrls = new Map(), photoRequests = new Map(), photoGeneration = 0, rotationTimer = null, photoObserver = null;
 const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
 const clear = node => node.replaceChildren();
 const formValue = (form, name) => form.elements.namedItem(name).value.trim();
@@ -32,7 +32,11 @@ function field(label, name, value = '', type = 'text') {
 }
 function button(text, fn, className = '') { const b = el('button', className, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
 function layout() {
-  if (heroPhotoUrl) { URL.revokeObjectURL(heroPhotoUrl); heroPhotoUrl = null; }
+  photoGeneration++;
+  if (rotationTimer) { clearInterval(rotationTimer); rotationTimer = null; }
+  if (photoObserver) { photoObserver.disconnect(); photoObserver = null; }
+  for (const objectUrl of photoUrls.values()) URL.revokeObjectURL(objectUrl);
+  photoUrls = new Map(); photoRequests = new Map();
   clear(app);
   const header = el('header');
   const brand = el('div', 'brand', 'DRZAYICH FAMILY ARCHIVE');
@@ -44,14 +48,83 @@ function layout() {
   app.append(header, main, note);
   return main;
 }
-async function loadHeroPhoto(image) {
-  try {
+async function privatePhotoUrl(photo) {
+  if (photoUrls.has(photo.key)) return photoUrls.get(photo.key);
+  if (photoRequests.has(photo.key)) return photoRequests.get(photo.key);
+  const generation = photoGeneration;
+  const pending = (async () => {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
-    const response = await fetch(`${apiBase}/api/artwork/hero`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
-    if (!response.ok || !image.isConnected) return;
-    heroPhotoUrl = URL.createObjectURL(await response.blob());
-    image.src = heroPhotoUrl;
-  } catch { /* Keep the visual placeholder if the private photo is unavailable. */ }
+    const params = new URLSearchParams({ key: photo.key });
+    const response = await fetch(`${apiBase}/api/photos/file?${params}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    if (!response.ok) throw new Error('Private photo unavailable.');
+    const objectUrl = URL.createObjectURL(await response.blob());
+    if (generation !== photoGeneration) { URL.revokeObjectURL(objectUrl); throw new Error('Photo view closed.'); }
+    photoUrls.set(photo.key, objectUrl);
+    return objectUrl;
+  })();
+  photoRequests.set(photo.key, pending);
+  try { return await pending; }
+  finally { if (photoRequests.get(photo.key) === pending) photoRequests.delete(photo.key); }
+}
+function photoCarousel(container, published) {
+  if (!published.length) return;
+  const image = el('img'); image.decoding = 'async';
+  const caption = el('p', 'photo-caption');
+  const controls = el('div', 'photo-controls');
+  let index = 0, sequence = 0;
+  const show = async next => {
+    index = (next + published.length) % published.length;
+    const current = published[index], turn = ++sequence;
+    try {
+      const src = await privatePhotoUrl(current);
+      if (!image.isConnected || turn !== sequence) return;
+      image.src = src; image.alt = current.title; caption.textContent = current.title;
+    } catch { /* Leave the current photo visible if one file is unavailable. */ }
+  };
+  container.append(image, caption);
+  if (published.length > 1) {
+    controls.append(button('‹', () => show(index - 1), 'photo-arrow'), button('›', () => show(index + 1), 'photo-arrow'));
+    controls.firstChild.setAttribute('aria-label', 'Previous family photo');
+    controls.lastChild.setAttribute('aria-label', 'Next family photo');
+    container.append(controls);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) rotationTimer = setInterval(() => { if (!document.hidden && !container.closest('.search-active')) show(index + 1); }, 7000);
+  }
+  show(0);
+}
+function photoGallery(main, published) {
+  const section = el('section', 'photo-section');
+  if (!published.length) return section;
+  section.append(el('p', 'eyebrow', 'FAMILY PHOTOS'), el('h2', 'results-heading', 'Still moments'));
+  const grid = el('div', 'photo-grid');
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      const photo = published[Number(entry.target.dataset.index)];
+      const image = entry.target.querySelector('img');
+      privatePhotoUrl(photo).then(src => { if (image.isConnected) image.src = src; }).catch(() => {});
+    }
+  }, { rootMargin: '250px' });
+  photoObserver = observer;
+  published.slice(0, 40).forEach((photo, index) => {
+    const card = button('', async () => {
+      const dialog = el('dialog', 'photo-dialog');
+      const image = el('img'); image.alt = photo.title;
+      const close = button('Close', () => dialog.close(), 'subtle');
+      dialog.append(close, image, el('p', '', photo.title));
+      dialog.addEventListener('close', () => dialog.remove());
+      document.body.append(dialog); dialog.showModal();
+      try { image.src = await privatePhotoUrl(photo); } catch { dialog.close(); message('Photo unavailable.', true); }
+    }, 'photo-card');
+    card.dataset.index = index;
+    const image = el('img'); image.alt = photo.title; image.loading = 'lazy';
+    card.append(image, el('span', '', photo.title)); grid.append(card);
+    observer.observe(card);
+  });
+  section.append(grid);
+  if (published.length > 40) section.append(el('p', 'muted', 'Showing the first 40 photos.'));
+  main.append(section);
+  return section;
 }
 function authView() {
   const main = layout();
@@ -86,6 +159,7 @@ async function load() {
   const result = await supabase.from('videos').select('*').order('created_at', { ascending: false });
   if (result.error) { const main = layout(); main.append(el('p', 'error', result.error.message)); return; }
   videos = result.data;
+  try { photos = (await api('photos')).photos || []; } catch { photos = []; }
   libraryView();
 }
 function libraryView() {
@@ -100,12 +174,12 @@ function libraryView() {
   const search = el('input'); search.placeholder = 'Search every DVD for people, places, words, or moments'; search.setAttribute('aria-label', 'Search across all DVDs');
   searchWrap.append(search); heroCopy.append(searchWrap, el('p', 'search-hint', 'Searches video details, spoken words, and indexed visual scenes across the collection.'));
   const heroActions = el('div', 'hero-actions');
-  heroActions.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
+  heroActions.append(button(admin ? 'Manage archive' : 'My uploads', manageView, 'primary'));
   heroCopy.append(heroActions); hero.append(heroCopy);
   const photo = el('div', 'hero-photo');
-  const image = el('img'); image.alt = 'Family baseball photograph'; image.decoding = 'async';
-  photo.append(image); hero.append(photo);
-  loadHeroPhoto(image);
+  hero.append(photo);
+  const publishedPhotos = photos.filter(item => item.status === 'published');
+  photoCarousel(photo, publishedPhotos);
   main.append(hero);
   const browseHeader = el('div', 'browse-header');
   const browseTitle = el('div'); browseTitle.append(el('p', 'eyebrow', 'BROWSE'), el('h2', '', 'The collection'));
@@ -118,9 +192,11 @@ function libraryView() {
   [...new Set(videos.flatMap(v => v.places || []).filter(Boolean))].sort().forEach(x => place.add(new Option(x, x)));
   controls.append(year, event, place); browseHeader.append(browseTitle, controls); main.append(browseHeader);
   const count = el('p', 'result-count'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
+  const photoSection = photoGallery(main, publishedPhotos);
   const render = () => {
     const q = search.value.toLowerCase().trim();
     hero.classList.toggle('search-active', Boolean(q));
+    photoSection.hidden = Boolean(q);
     const filtered = videos.filter(v => (!year.value || yearsOf(v).includes(year.value)) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
     const terms = q.split(/\s+/).filter(Boolean);
     const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, ...yearsOf(v), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
@@ -195,9 +271,19 @@ async function downloadVideo(video) {
     location.assign(`${result.url}&download=1`);
   } catch (error) { message(error.message, true); }
 }
+async function uploadStillPhoto(file, publish) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) throw new Error('Choose a JPEG, PNG, or WebP image under 10 MB.');
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  const title = file.name.split('.')[0].trim().slice(0, 120) || 'Family photo';
+  const response = await fetch(`${apiBase}/api/photos`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': file.type, 'X-Photo-Title': encodeURIComponent(title), 'X-Photo-Publish': publish ? '1' : '0' }, body: file });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Photo upload failed.');
+  return data;
+}
 function manageView() {
   const main = layout();
-  const top = el('div', 'section-head'); top.append(el('h1', '', admin ? 'Manage videos' : 'My uploads'), button('Back to library', libraryView, 'subtle')); main.append(top);
+  const top = el('div', 'section-head'); top.append(el('h1', '', admin ? 'Manage archive' : 'My uploads'), button('Back to library', libraryView, 'subtle')); main.append(top);
+  main.append(el('h2', 'results-heading', 'Videos'));
   const list = el('div', 'admin-list');
   const editable = admin ? videos : videos.filter(video => video.created_by === session.user.id && video.status === 'draft');
   for (const video of editable) {
@@ -206,18 +292,46 @@ function manageView() {
     list.append(row);
   }
   main.append(list, button('Upload MP4', () => editor(), 'primary'));
+  main.append(el('h2', 'results-heading', 'Still photos'));
+  const photoForm = el('form', 'photo-upload'); photoForm.id = 'photo-upload';
+  const photoField = field('Choose JPEG, PNG, or WebP photos (10 MB each)', 'photos', '', 'file');
+  const photoInput = photoField.querySelector('input'); photoInput.accept = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'; photoInput.multiple = true;
+  photoForm.append(photoField);
+  let publish = null;
   if (admin) {
-    const photoField = field('Home photo (private JPEG, 2 MB maximum)', 'home_photo', '', 'file');
-    const photoInput = photoField.querySelector('input'); photoInput.accept = 'image/jpeg,.jpg,.jpeg';
-    photoInput.addEventListener('change', async () => {
-      const file = photoInput.files[0]; if (!file) return;
-      if (file.type !== 'image/jpeg' || file.size > 2 * 1024 * 1024) return message('Choose a JPEG under 2 MB.', true);
-      photoInput.disabled = true;
-      try { await api('artwork/hero', 'POST', file); message('Private home photo updated.'); }
-      catch (error) { message(error.message, true); }
-      finally { photoInput.disabled = false; photoInput.value = ''; }
-    });
-    main.append(photoField);
+    const publishLabel = el('label', 'checkbox'); publish = el('input'); publish.type = 'checkbox';
+    publishLabel.append(publish, el('span', '', 'Add these photos to the home rotation now'));
+    photoForm.append(publishLabel);
+  } else photoForm.append(el('p', 'muted', 'Photos stay private as drafts until an archive admin adds them to the family rotation.'));
+  const uploadButton = el('button', 'primary', 'Upload photos'); uploadButton.type = 'submit'; photoForm.append(uploadButton); main.append(photoForm);
+  photoForm.addEventListener('submit', async event => {
+    event.preventDefault(); const files = [...photoInput.files]; if (!files.length) return message('Choose at least one photo.', true);
+    uploadButton.disabled = true;
+    try {
+      for (const [index, file] of files.entries()) {
+        message(`Uploading photo ${index + 1} of ${files.length}…`);
+        await uploadStillPhoto(file, Boolean(publish?.checked));
+      }
+      photos = (await api('photos')).photos || [];
+      manageView(); message(`${files.length} photo${files.length === 1 ? '' : 's'} uploaded${publish?.checked ? ' and added to the home rotation' : ' for review'}.`);
+    } catch (error) { message(error.message, true); uploadButton.disabled = false; }
+  });
+  const drafts = photos.filter(photo => photo.status === 'draft');
+  if (drafts.length) {
+    main.append(el('h3', 'results-heading', admin ? 'Photos awaiting review' : 'My photo drafts'));
+    const draftList = el('div', 'photo-drafts');
+    for (const photo of drafts) {
+      const row = el('div', 'photo-draft');
+      const image = el('img'); image.alt = photo.title;
+      privatePhotoUrl(photo).then(src => { if (image.isConnected) image.src = src; }).catch(() => {});
+      row.append(image, el('span', '', photo.title));
+      if (admin) row.append(button('Add to rotation', async () => {
+        try { await api('photos/approve', 'POST', { key: photo.key }); photos = (await api('photos')).photos || []; manageView(); message('Photo added to the family rotation.'); }
+        catch (error) { message(error.message, true); }
+      }, 'subtle'));
+      draftList.append(row);
+    }
+    main.append(draftList);
   }
 }
 async function thumbnail(file) {

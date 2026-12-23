@@ -2,6 +2,9 @@ const MAX_VIDEO_BYTES = 20 * 1024 * 1024 * 1024;
 const PART_BYTES = 16 * 1024 * 1024;
 const MAX_ARTWORK_BYTES = 2 * 1024 * 1024;
 const HOME_ARTWORK_KEY = 'artwork/home-hero.jpg';
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const photoKeyPattern = /^photos\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+const photoTypes = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...privateHeaders, 'Content-Type': 'application/json' } });
 const fail = (message, status) => json({ error: message }, status);
@@ -52,6 +55,17 @@ async function isArchiveAdmin(env, user) {
   const rows = await supabaseRows(env, user, 'archive_admins', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
   return rows.length === 1;
 }
+function validPhotoBytes(image, type) {
+  if (!image.length || image.length > MAX_PHOTO_BYTES) return false;
+  if (type === 'image/jpeg') return image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+  if (type === 'image/png') return image.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => image[i] === byte);
+  if (type === 'image/webp') return image.length >= 12 && new TextDecoder().decode(image.slice(0, 4)) === 'RIFF' && new TextDecoder().decode(image.slice(8, 12)) === 'WEBP';
+  return false;
+}
+function photoInfo(object) {
+  const meta = object.customMetadata || {};
+  return { key: object.key, title: meta.title || 'Family photo', status: meta.status, uploadedBy: meta.uploadedBy, uploadedAt: object.uploaded?.toISOString?.() || null };
+}
 function validUpload(body) {
   return body && typeof body.name === 'string' && /\.mp4$/i.test(body.name) && Number.isSafeInteger(body.size) && body.size > 0 && body.size <= MAX_VIDEO_BYTES;
 }
@@ -60,7 +74,7 @@ function addCors(response, request, env) {
   if (!origin || origin !== env.FRONTEND_ORIGIN) return response;
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', origin);
-  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Photo-Title, X-Photo-Publish');
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   headers.set('Vary', 'Origin');
   return new Response(response.body, { status: response.status, headers });
@@ -105,6 +119,53 @@ async function handle(request, env) {
     const image = new Uint8Array(await request.arrayBuffer());
     if (!image.length || image.length > MAX_ARTWORK_BYTES || image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff) return fail('Choose a JPEG under 2 MB', 400);
     await env.VIDEOS.put(HOME_ARTWORK_KEY, image, { httpMetadata: { contentType: 'image/jpeg' } });
+    return json({ ok: true });
+  }
+  if (path === '/api/photos' && request.method === 'GET') {
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    const admin = await isArchiveAdmin(env, user);
+    const listed = await env.VIDEOS.list({ prefix: 'photos/', limit: 1000, include: ['customMetadata'] });
+    const photos = listed.objects.filter(object => photoKeyPattern.test(object.key))
+      .map(photoInfo).filter(photo => photo.status === 'published' || admin || photo.uploadedBy === user.id)
+      .sort((a, b) => new Date(a.uploadedAt || 0).getTime() - new Date(b.uploadedAt || 0).getTime());
+    const original = await env.VIDEOS.head(HOME_ARTWORK_KEY);
+    if (original) photos.unshift({ key: HOME_ARTWORK_KEY, title: 'Family baseball photograph', status: 'published', uploadedBy: null, uploadedAt: null });
+    return json({ photos, truncated: Boolean(listed.truncated) });
+  }
+  if (path === '/api/photos/file' && request.method === 'GET') {
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    const photoKey = url.searchParams.get('key');
+    if (photoKey !== HOME_ARTWORK_KEY && !photoKeyPattern.test(photoKey || '')) return fail('Invalid photo', 400);
+    const photo = await env.VIDEOS.get(photoKey);
+    if (!photo) return fail('Photo unavailable', 404);
+    const meta = photo.customMetadata || {};
+    if (photoKey !== HOME_ARTWORK_KEY && meta.status !== 'published' && meta.uploadedBy !== user.id && !(await isArchiveAdmin(env, user))) return fail('Photo unavailable', 404);
+    const type = photoKey.endsWith('.png') ? 'image/png' : photoKey.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+    return new Response(photo.body, { headers: { ...privateHeaders, 'Content-Type': type } });
+  }
+  if (path === '/api/photos' && request.method === 'POST') {
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    const type = request.headers.get('Content-Type');
+    if (!photoTypes[type]) return fail('Choose a JPEG, PNG, or WebP image', 400);
+    const publish = request.headers.get('X-Photo-Publish') === '1';
+    if (publish && !(await isArchiveAdmin(env, user))) return fail('Administrator access required', 403);
+    const image = new Uint8Array(await request.arrayBuffer());
+    if (!validPhotoBytes(image, type)) return fail('Choose an image under 10 MB', 400);
+    let title = 'Family photo';
+    try { title = decodeURIComponent(request.headers.get('X-Photo-Title') || title).replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120) || title; } catch { /* Use the generic caption. */ }
+    const photoKey = `photos/${crypto.randomUUID()}.${photoTypes[type]}`;
+    const status = publish ? 'published' : 'draft';
+    await env.VIDEOS.put(photoKey, image, { httpMetadata: { contentType: type }, customMetadata: { title, status, uploadedBy: user.id } });
+    return json({ key: photoKey, status }, 201);
+  }
+  if (path === '/api/photos/approve' && request.method === 'POST') {
+    if (!(await isArchiveAdmin(env, user))) return fail('Administrator access required', 403);
+    const { key: photoKey } = await request.json();
+    if (!photoKeyPattern.test(photoKey || '')) return fail('Invalid photo', 400);
+    const photo = await env.VIDEOS.get(photoKey);
+    if (!photo || photo.customMetadata?.status !== 'draft') return fail('Photo draft unavailable', 404);
+    const type = photoKey.endsWith('.png') ? 'image/png' : photoKey.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+    await env.VIDEOS.put(photoKey, await photo.arrayBuffer(), { httpMetadata: { contentType: type }, customMetadata: { ...photo.customMetadata, status: 'published' } });
     return json({ ok: true });
   }
   if (path.startsWith('/api/playback/') && request.method === 'GET') {
