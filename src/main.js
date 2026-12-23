@@ -168,7 +168,7 @@ function libraryView() {
   main.classList.add('library-main');
   const hero = el('section', 'hero');
   const heroCopy = el('div', 'hero-copy');
-  heroCopy.append(el('p', 'eyebrow', 'THE DRZAYICH COLLECTION'), el('h1', '', 'Our stories, in motion.'), el('p', 'hero-description', 'Every family recording, every familiar voice, and the moments worth finding again.'));
+  heroCopy.append(el('p', 'eyebrow', 'THE DRZAYICH COLLECTION'), el('h1', '', 'Our stories, in motion.'));
   const searchWrap = el('label', 'archive-search');
   searchWrap.append(el('span', 'search-icon', '⌕'));
   const search = el('input'); search.placeholder = 'Search every DVD for people, places, words, or moments'; search.setAttribute('aria-label', 'Search across all DVDs');
