@@ -9,6 +9,7 @@ const apiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
 let passwordLink = /type=(invite|recovery)/.test(location.hash);
 const supabase = url && key ? createClient(url, key, { auth: { detectSessionInUrl: true, persistSession: true } }) : null;
 let session = null, admin = false, videos = [], selected = null;
+let heroPhotoUrl = null;
 const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
 const clear = node => node.replaceChildren();
 const formValue = (form, name) => form.elements.namedItem(name).value.trim();
@@ -31,6 +32,7 @@ function field(label, name, value = '', type = 'text') {
 }
 function button(text, fn, className = '') { const b = el('button', className, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
 function layout() {
+  if (heroPhotoUrl) { URL.revokeObjectURL(heroPhotoUrl); heroPhotoUrl = null; }
   clear(app);
   const header = el('header');
   const brand = el('div', 'brand', 'DRZAYICH FAMILY ARCHIVE');
@@ -41,6 +43,15 @@ function layout() {
   const note = el('p', 'message'); note.id = 'message';
   app.append(header, main, note);
   return main;
+}
+async function loadHeroPhoto(image) {
+  try {
+    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    const response = await fetch(`${apiBase}/api/artwork/hero`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    if (!response.ok || !image.isConnected) return;
+    heroPhotoUrl = URL.createObjectURL(await response.blob());
+    image.src = heroPhotoUrl;
+  } catch { /* Keep the visual placeholder if the private photo is unavailable. */ }
 }
 function authView() {
   const main = layout();
@@ -91,15 +102,10 @@ function libraryView() {
   const heroActions = el('div', 'hero-actions');
   heroActions.append(button(admin ? 'Manage videos' : 'My uploads', manageView, 'primary'));
   heroCopy.append(heroActions); hero.append(heroCopy);
-  const featured = videos.find(v => v.status === 'published');
-  if (featured) {
-    const spotlight = el('div', 'hero-spotlight');
-    if (featured.thumbnail_key?.startsWith('data:image/')) spotlight.style.backgroundImage = `linear-gradient(90deg, #11171430, #11171480), url("${featured.thumbnail_key}")`;
-    const spotlightText = el('div', 'spotlight-copy');
-    spotlightText.append(el('p', 'eyebrow', 'FEATURED DVD'), el('h2', '', featured.title), el('p', '', [yearsOf(featured).join('–'), featured.event].filter(Boolean).join(' · ')));
-    spotlightText.append(button('Watch video', () => play(featured), 'spotlight-play'));
-    spotlight.append(spotlightText); hero.append(spotlight);
-  }
+  const photo = el('div', 'hero-photo');
+  const image = el('img'); image.alt = 'Family baseball photograph'; image.decoding = 'async';
+  photo.append(image); hero.append(photo);
+  loadHeroPhoto(image);
   main.append(hero);
   const browseHeader = el('div', 'browse-header');
   const browseTitle = el('div'); browseTitle.append(el('p', 'eyebrow', 'BROWSE'), el('h2', '', 'The collection'));
@@ -200,6 +206,19 @@ function manageView() {
     list.append(row);
   }
   main.append(list, button('Upload MP4', () => editor(), 'primary'));
+  if (admin) {
+    const photoField = field('Home photo (private JPEG, 2 MB maximum)', 'home_photo', '', 'file');
+    const photoInput = photoField.querySelector('input'); photoInput.accept = 'image/jpeg,.jpg,.jpeg';
+    photoInput.addEventListener('change', async () => {
+      const file = photoInput.files[0]; if (!file) return;
+      if (file.type !== 'image/jpeg' || file.size > 2 * 1024 * 1024) return message('Choose a JPEG under 2 MB.', true);
+      photoInput.disabled = true;
+      try { await api('artwork/hero', 'POST', file); message('Private home photo updated.'); }
+      catch (error) { message(error.message, true); }
+      finally { photoInput.disabled = false; photoInput.value = ''; }
+    });
+    main.append(photoField);
+  }
 }
 async function thumbnail(file) {
   return new Promise(resolve => {

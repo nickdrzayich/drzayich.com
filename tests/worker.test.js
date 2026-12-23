@@ -21,6 +21,43 @@ test('uploads reject anonymous requests', async () => {
   const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', body: JSON.stringify({ name: 'family.mp4', size: 100 }) }), env);
   assert.equal(response.status, 401);
 });
+test('home photo stays private and is served only to invited family', async () => {
+  const anonymous = await worker.fetch(request('/api/artwork/hero'), env);
+  assert.equal(anonymous.status, 401);
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' }) : Response.json([{ user_id: videoId }]);
+  try {
+    const photoEnv = { ...env, VIDEOS: { get: async key => {
+      assert.equal(key, 'artwork/home-hero.jpg');
+      return { body: new Blob(['photo']).stream() };
+    } } };
+    const response = await worker.fetch(request('/api/artwork/hero', { headers: auth }), photoEnv);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(response.headers.get('Content-Type'), 'image/jpeg');
+  } finally { globalThis.fetch = previous; }
+});
+test('only archive admins can upload the private home photo', async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' })
+    : Response.json(String(url).includes('/archive_admins?') ? [] : [{ user_id: videoId }]);
+  const image = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  try {
+    const response = await worker.fetch(request('/api/artwork/hero', { method: 'POST', headers: { ...auth, 'Content-Type': 'image/jpeg' }, body: image }), env);
+    assert.equal(response.status, 403);
+    globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+      ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' }) : Response.json([{ user_id: videoId }]);
+    const photoEnv = { ...env, VIDEOS: { put: async (key, bytes, options) => {
+      assert.equal(key, 'artwork/home-hero.jpg');
+      assert.deepEqual(new Uint8Array(bytes), image);
+      assert.equal(options.httpMetadata.contentType, 'image/jpeg');
+    } } };
+    const uploaded = await worker.fetch(request('/api/artwork/hero', { method: 'POST', headers: { ...auth, 'Content-Type': 'image/jpeg' }, body: image }), photoEnv);
+    assert.equal(uploaded.status, 200);
+  } finally { globalThis.fetch = previous; }
+});
 test('cross origin API requests are rejected', async () => {
   const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: { Origin: 'https://other.example' } }), env);
   assert.equal(response.status, 403);
