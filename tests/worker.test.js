@@ -58,6 +58,61 @@ test('only archive admins can upload the private home photo', async () => {
     assert.equal(uploaded.status, 200);
   } finally { globalThis.fetch = previous; }
 });
+test('family photo list hides other members drafts and requires sign-in', async () => {
+  assert.equal((await worker.fetch(request('/api/photos'), env)).status, 401);
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' })
+    : Response.json(String(url).includes('/archive_admins?') ? [] : [{ user_id: videoId }]);
+  try {
+    const objects = [
+      { key: `photos/${videoId}.jpg`, customMetadata: { status: 'published', title: 'Shared' } },
+      { key: 'photos/11111111-1111-4111-8111-111111111111.jpg', customMetadata: { status: 'draft', title: 'Mine', uploadedBy: videoId } },
+      { key: 'photos/22222222-2222-4222-8222-222222222222.jpg', customMetadata: { status: 'draft', title: 'Other', uploadedBy: 'someone-else' } }
+    ];
+    const photoEnv = { ...env, VIDEOS: { list: async () => ({ objects, truncated: false }), head: async () => ({}) } };
+    const response = await worker.fetch(request('/api/photos', { headers: auth }), photoEnv);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).photos.map(photo => photo.title), ['Family baseball photograph', 'Shared', 'Mine']);
+  } finally { globalThis.fetch = previous; }
+});
+test('members cannot publish photos or read another members draft', async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' })
+    : Response.json(String(url).includes('/archive_admins?') ? [] : [{ user_id: videoId }]);
+  const otherKey = 'photos/22222222-2222-4222-8222-222222222222.jpg';
+  try {
+    const photoEnv = { ...env, VIDEOS: { get: async () => ({ body: new Blob(['private']).stream(), customMetadata: { status: 'draft', uploadedBy: 'someone-else' } }) } };
+    const read = await worker.fetch(request(`/api/photos/file?key=${otherKey}`, { headers: auth }), photoEnv);
+    assert.equal(read.status, 404);
+    const publish = await worker.fetch(request('/api/photos', { method: 'POST', headers: { ...auth, 'Content-Type': 'image/jpeg', 'X-Photo-Publish': '1' }, body: new Uint8Array([255, 216, 255, 217]) }), photoEnv);
+    assert.equal(publish.status, 403);
+  } finally { globalThis.fetch = previous; }
+});
+test('photo uploads are drafts until an admin approves them', async () => {
+  const previous = globalThis.fetch;
+  let isAdmin = false, saved = null;
+  globalThis.fetch = async url => String(url).includes('/auth/v1/user')
+    ? Response.json({ id: videoId, email_confirmed_at: '2026-01-01' })
+    : Response.json(String(url).includes('/archive_admins?') && !isAdmin ? [] : [{ user_id: videoId }]);
+  const image = new Uint8Array([255, 216, 255, 217]);
+  const photoEnv = { ...env, VIDEOS: {
+    put: async (key, bytes, options) => { saved = { key, bytes: new Uint8Array(bytes), options }; },
+    get: async key => ({ key, customMetadata: saved.options.customMetadata, arrayBuffer: async () => saved.bytes.buffer })
+  } };
+  try {
+    const upload = await worker.fetch(request('/api/photos', { method: 'POST', headers: { ...auth, 'Content-Type': 'image/jpeg', 'X-Photo-Title': 'Birthday' }, body: image }), photoEnv);
+    assert.equal(upload.status, 201);
+    assert.equal(saved.options.customMetadata.status, 'draft');
+    assert.equal(saved.options.customMetadata.title, 'Birthday');
+    isAdmin = true;
+    const approved = await worker.fetch(request('/api/photos/approve', { method: 'POST', headers: auth, body: JSON.stringify({ key: saved.key }) }), photoEnv);
+    assert.equal(approved.status, 200);
+    assert.equal(saved.options.customMetadata.status, 'published');
+    assert.deepEqual(saved.bytes, image);
+  } finally { globalThis.fetch = previous; }
+});
 test('cross origin API requests are rejected', async () => {
   const response = await worker.fetch(request('/api/uploads/start', { method: 'POST', headers: { Origin: 'https://other.example' } }), env);
   assert.equal(response.status, 403);
