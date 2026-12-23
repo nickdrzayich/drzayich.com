@@ -177,10 +177,6 @@ function libraryView() {
   const heroActions = el('div', 'hero-actions');
   heroActions.append(button(admin ? 'Manage archive' : 'My uploads', manageView, 'primary'));
   heroCopy.append(heroActions); hero.append(heroCopy);
-  const photo = el('div', 'hero-photo');
-  hero.append(photo);
-  const publishedPhotos = photos.filter(item => item.status === 'published');
-  photoCarousel(photo, publishedPhotos);
   main.append(hero);
   const browseHeader = el('div', 'browse-header');
   const browseTitle = el('div'); browseTitle.append(el('p', 'eyebrow', 'BROWSE'), el('h2', '', 'The collection'));
@@ -193,11 +189,9 @@ function libraryView() {
   [...new Set(videos.flatMap(v => v.places || []).filter(Boolean))].sort().forEach(x => place.add(new Option(x, x)));
   controls.append(year, event, place); browseHeader.append(browseTitle, controls); main.append(browseHeader);
   const count = el('p', 'result-count'); const clips = el('div'); const videosHeading = el('h2', 'results-heading'); const grid = el('div', 'grid'); main.append(count, clips, videosHeading, grid);
-  const photoSection = photoGallery(main, publishedPhotos);
   const render = () => {
     const q = search.value.toLowerCase().trim();
     hero.classList.toggle('search-active', Boolean(q));
-    photoSection.hidden = Boolean(q);
     const filtered = videos.filter(v => (!year.value || yearsOf(v).includes(year.value)) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
     const terms = q.split(/\s+/).filter(Boolean);
     const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, ...yearsOf(v), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
