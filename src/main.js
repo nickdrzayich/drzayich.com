@@ -69,7 +69,6 @@ async function privatePhotoUrl(photo) {
 function photoCarousel(container, published) {
   if (!published.length) return;
   const image = el('img'); image.decoding = 'async';
-  const caption = el('p', 'photo-caption');
   const controls = el('div', 'photo-controls');
   let index = 0, sequence = 0;
   const show = async next => {
@@ -78,10 +77,10 @@ function photoCarousel(container, published) {
     try {
       const src = await privatePhotoUrl(current);
       if (!image.isConnected || turn !== sequence) return;
-      image.src = src; image.alt = current.title; caption.textContent = current.title;
+      image.src = src; image.alt = current.title;
     } catch { /* Leave the current photo visible if one file is unavailable. */ }
   };
-  container.append(image, caption);
+  container.append(image);
   if (published.length > 1) {
     controls.append(button('‹', () => show(index - 1), 'photo-arrow'), button('›', () => show(index + 1), 'photo-arrow'));
     controls.firstChild.setAttribute('aria-label', 'Previous family photo');
@@ -111,14 +110,15 @@ function photoGallery(main, published) {
       const dialog = el('dialog', 'photo-dialog');
       const image = el('img'); image.alt = photo.title;
       const close = button('Close', () => dialog.close(), 'subtle');
-      dialog.append(close, image, el('p', '', photo.title));
+      dialog.append(close, image);
       dialog.addEventListener('close', () => dialog.remove());
       document.body.append(dialog); dialog.showModal();
       try { image.src = await privatePhotoUrl(photo); } catch { dialog.close(); message('Photo unavailable.', true); }
     }, 'photo-card');
     card.dataset.index = index;
+    card.setAttribute('aria-label', photo.title);
     const image = el('img'); image.alt = photo.title; image.loading = 'lazy';
-    card.append(image, el('span', '', photo.title)); grid.append(card);
+    card.append(image); grid.append(card);
     observer.observe(card);
   });
   section.append(grid);
