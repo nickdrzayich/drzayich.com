@@ -9,7 +9,7 @@ export function findClips(videos, query) {
         if (!terms.every(term => text.includes(term))) continue;
         const start = Math.max(0, segment.start - (source === 'speech' ? 4 : 0));
         const end = Math.max(start + 12, segment.end + (source === 'speech' ? 4 : 0));
-        matches.push({ video, segment, source, start, end: Math.min(end, start + 45) });
+        matches.push({ video, segment, source: source === 'scene' && segment.source === 'face' ? 'face' : source, start, end: Math.min(end, start + 45) });
       }
     }
   }

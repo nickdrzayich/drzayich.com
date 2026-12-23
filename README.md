@@ -47,6 +47,22 @@ For activity clips, `scripts/visual_index.py` samples one frame every 30 seconds
 
 On the archive owner's M1 Pro Mac, install ffmpeg and Ollama from their official sources, then download a local vision model with `ollama pull qwen2.5vl:3b`. Run `python3 scripts/visual_index.py "/path/to/original.mp4" "/path/to/private-scenes.json"` from a copy of this repository. The script can resume after interruption using the same output path. Review and correct the JSON on the Mac. Then use **Manage videos → Edit → Reviewed local visual scene index (JSON)** to import it. A matched scene will appear as **Visual scene → Play clip**, with the existing private R2 playback protection. Do not place the JSON in the public GitHub repository or a public folder.
 
+### Private face matching pilot on a Mac
+
+Face matching is an admin-reviewed local workflow. No face reference photos, face embeddings, or sampled frames go to the website. Only names and approved time ranges are imported into the private `visual_segments` field, so the existing family permissions and clip playback apply. Matches can be wrong, especially in VHS footage of children; approve each candidate before importing it.
+
+Put single-person reference photos in folders named for the people, for example `~/Desktop/Face References/Nick/` and `~/Desktop/Face References/Zac/`. Use photos from the same era as the video. The pictures pasted into chat are not automatically files on the Mac; use the original image files or save local copies. Keep this folder and the review output **outside the GitHub repository**.
+
+On macOS 13 or newer with Python 3, ffmpeg, and the original MP4:
+
+```sh
+python3 -m venv "$HOME/.drzayich-face-venv"
+"$HOME/.drzayich-face-venv/bin/python" -m pip install opencv-contrib-python-headless==4.12.0.88
+"$HOME/.drzayich-face-venv/bin/python" scripts/face_index.py "/path/to/DVD-4.mp4" "$HOME/Desktop/Face References" "$HOME/Desktop/DVD-4-face-review"
+```
+
+The first run downloads two checksum-verified models from a pinned OpenCV Zoo revision. Video frames and reference photos stay on the Mac. The script scans one frame every 10 seconds by default and resumes interrupted scans in the same output folder. Open `~/Desktop/DVD-4-face-review/review.html`, check only correct matches, and click **Download approved matches JSON**. In the family archive, go to **Manage archive → Edit** for DVD #4, choose that downloaded JSON under **Approved local face matches**, and save. This replaces previous face matches for that DVD but preserves its activity scenes and transcript. Search a person's name to see private, playable moments. Sampled time ranges are approximate and may miss brief appearances.
+
 ## Local development
 
 Copy `.env.example` to `.env.local` with the public Supabase values and Worker URL. Run `npm ci` and `npm run dev`. Run `npm run check`, `npm run build`, and `npx wrangler deploy --dry-run` before deployment.
