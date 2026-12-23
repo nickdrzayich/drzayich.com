@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseTranscript } from './transcript.js';
 import { findClips } from './clips.js';
+import { parseReviewedFaces, mergeVisualSegments } from './faces.js';
 
 const app = document.querySelector('#app');
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -210,7 +211,7 @@ function libraryView() {
       for (const match of moments.slice(0, 50)) {
         const item = el('article', 'clip-result');
         const detail = el('div', 'clip-detail');
-        const clipMeta = el('p', 'clip-meta', `${match.source === 'scene' ? 'VISUAL SCENE' : 'SPOKEN LINE'}  ·  ${time(match.start)}–${time(match.end)}`);
+        const clipMeta = el('p', 'clip-meta', `${match.source === 'face' ? 'PERSON ON SCREEN' : match.source === 'scene' ? 'VISUAL SCENE' : 'SPOKEN LINE'}  ·  ${time(match.start)}–${time(match.end)}`);
         detail.append(clipMeta, el('h3', '', match.video.title), el('p', 'clip-excerpt', match.segment.text));
         item.append(detail, button('Play moment', () => play(match.video, match), 'clip-play'));
         clipList.append(item);
@@ -387,6 +388,7 @@ function editor(video = null) {
   if (!video) { const file = field('MP4 file', 'file', '', 'file'); file.querySelector('input').accept = 'video/mp4,.mp4'; file.querySelector('input').required = true; form.prepend(file); }
   const transcript = field('Local Whisper transcript (SRT, VTT or JSON)', 'transcript', '', 'file'); transcript.querySelector('input').accept = '.srt,.vtt,.json,text/vtt,application/json'; form.append(transcript);
   const scenes = field('Reviewed local visual scene index (JSON)', 'visual_segments', '', 'file'); scenes.querySelector('input').accept = '.json,application/json'; form.append(scenes);
+  if (admin) { const faces = field('Approved local face matches (JSON)', 'face_segments', '', 'file'); faces.querySelector('input').accept = '.json,application/json'; form.append(faces); }
   const thumb = field('Custom thumbnail image (optional)', 'thumbnail', '', 'file'); thumb.querySelector('input').accept = 'image/jpeg,image/png,image/webp'; form.append(thumb);
   let check = null;
   if (admin) { const publish = el('label', 'checkbox'); check = el('input'); check.type = 'checkbox'; check.checked = video?.status === 'published'; publish.append(check, el('span', '', 'Publish to family library')); form.append(publish); }
@@ -404,8 +406,11 @@ function editor(video = null) {
       if (imageFile) { if (imageFile.size > 150000) throw new Error('Thumbnail must be under 150 KB.'); image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(imageFile); }); }
       let segments = video?.transcript || [];
       const transcriptFile = form.elements.namedItem('transcript').files[0]; if (transcriptFile) segments = parseTranscript(await transcriptFile.text(), transcriptFile.name);
-      let visualSegments = video?.visual_segments || [];
-      const sceneFile = form.elements.namedItem('visual_segments').files[0]; if (sceneFile) visualSegments = parseTranscript(await sceneFile.text(), sceneFile.name);
+      const sceneFile = form.elements.namedItem('visual_segments').files[0];
+      const faceFile = form.elements.namedItem('face_segments')?.files[0];
+      const newScenes = sceneFile ? parseTranscript(await sceneFile.text(), sceneFile.name) : null;
+      const newFaces = faceFile ? parseReviewedFaces(await faceFile.text()) : null;
+      const visualSegments = mergeVisualSegments(video?.visual_segments || [], newScenes, newFaces);
       const data = { object_key: objectKey, title: formValue(form, 'title'), description: formValue(form, 'description'), recorded_on: formValue(form, 'recorded_on') || null, event: formValue(form, 'event'), people: split(formValue(form, 'people')), places: split(formValue(form, 'places')), thumbnail_key: image, transcript: segments, visual_segments: visualSegments, status: check?.checked ? 'published' : 'draft' };
       const result = video ? await supabase.from('videos').update(data).eq('id', video.id) : await supabase.from('videos').insert({ ...data, created_by: session.user.id });
       if (result.error) throw result.error;

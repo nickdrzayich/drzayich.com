@@ -11,3 +11,6 @@ dist/
 *.srt
 *.vtt
 .dry-run/
+face-references/
+face-review/
+approved-faces.json
