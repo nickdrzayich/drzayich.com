@@ -1,5 +1,7 @@
 const MAX_VIDEO_BYTES = 20 * 1024 * 1024 * 1024;
 const PART_BYTES = 16 * 1024 * 1024;
+const MAX_ARTWORK_BYTES = 2 * 1024 * 1024;
+const HOME_ARTWORK_KEY = 'artwork/home-hero.jpg';
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...privateHeaders, 'Content-Type': 'application/json' } });
 const fail = (message, status) => json({ error: message }, status);
@@ -46,6 +48,10 @@ async function isFamilyMember(env, user) {
   const rows = await supabaseRows(env, user, 'family_members', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
   return rows.length === 1;
 }
+async function isArchiveAdmin(env, user) {
+  const rows = await supabaseRows(env, user, 'archive_admins', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
+  return rows.length === 1;
+}
 function validUpload(body) {
   return body && typeof body.name === 'string' && /\.mp4$/i.test(body.name) && Number.isSafeInteger(body.size) && body.size > 0 && body.size <= MAX_VIDEO_BYTES;
 }
@@ -87,6 +93,20 @@ async function handle(request, env) {
   }
   const user = await identity(request, env);
   if (!user) return fail('Sign in required', 401);
+  if (path === '/api/artwork/hero' && request.method === 'GET') {
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    const artwork = await env.VIDEOS.get(HOME_ARTWORK_KEY);
+    if (!artwork) return fail('Home photo unavailable', 404);
+    return new Response(artwork.body, { headers: { ...privateHeaders, 'Content-Type': 'image/jpeg' } });
+  }
+  if (path === '/api/artwork/hero' && request.method === 'POST') {
+    if (!(await isArchiveAdmin(env, user))) return fail('Administrator access required', 403);
+    if (request.headers.get('Content-Type') !== 'image/jpeg') return fail('Choose a JPEG image', 400);
+    const image = new Uint8Array(await request.arrayBuffer());
+    if (!image.length || image.length > MAX_ARTWORK_BYTES || image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff) return fail('Choose a JPEG under 2 MB', 400);
+    await env.VIDEOS.put(HOME_ARTWORK_KEY, image, { httpMetadata: { contentType: 'image/jpeg' } });
+    return json({ ok: true });
+  }
   if (path.startsWith('/api/playback/') && request.method === 'GET') {
     const id = path.slice('/api/playback/'.length);
     if (!/^[0-9a-f-]{36}$/i.test(id)) return fail('Invalid video', 400);
