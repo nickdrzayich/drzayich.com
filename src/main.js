@@ -243,9 +243,15 @@ async function play(video, clip = null) {
   const player = el('video'); player.controls = true; player.playsInline = true; player.preload = 'metadata'; dialog.append(player);
   if (clip) {
     const clipBar = el('div', 'clip-bar');
-    clipBar.append(el('span', '', `Clip ${time(clip.start)}–${time(clip.end)}`), button('Watch full video from here', () => { clip = null; player.play(); clipBar.remove(); }, 'subtle'));
+    const endClip = () => { clip = null; clipBar.remove(); };
+    clipBar.append(el('span', '', `Clip ${time(clip.start)}–${time(clip.end)}`), button('Watch full video from here', () => { endClip(); player.play(); }, 'subtle'));
     dialog.append(clipBar);
-    player.addEventListener('timeupdate', () => { if (clip && player.currentTime >= clip.end) player.pause(); });
+    player.addEventListener('timeupdate', () => {
+      if (clip && player.currentTime >= clip.end) {
+        endClip();
+        player.pause();
+      }
+    });
   }
   const renew = async () => {
     const position = player.currentTime || 0, wasPlaying = !player.paused;
