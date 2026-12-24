@@ -177,7 +177,8 @@ async function load() {
   const result = memberAccess ? await supabase.from('videos').select('*').order('created_at', { ascending: false }) : await supabase.rpc('public_videos');
   if (result.error) { const main = layout(); main.append(el('p', 'error', result.error.message)); return; }
   videos = result.data.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-  try { photos = (await api('photos')).photos || []; } catch { photos = []; }
+  if (memberAccess) { try { photos = (await api('photos')).photos || []; } catch { photos = []; } }
+  else photos = [];
   libraryView();
 }
 function libraryView() {

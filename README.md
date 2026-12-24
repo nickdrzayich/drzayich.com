@@ -21,7 +21,7 @@ Publish the empty, invite-only site before the one-video pilot. **Do not upload 
 
 ### Temporary public viewing window
 
-[`supabase/public_window.sql`](supabase/public_window.sql) installs public read functions without opening the archive. The functions return published videos only, and return nothing when the window is closed. The Worker also checks the same deadline before serving published photos or issuing a short playback ticket. Drafts, membership records, administrative controls, and uploads remain restricted. Tickets issued to public viewers expire by the window deadline. The R2 bucket stays private. Published footage can be copied while public viewing is open; expiry cannot undo copies.
+[`supabase/public_window.sql`](supabase/public_window.sql) installs public read functions without opening the archive. The functions return published videos only, and return nothing when the window is closed. The Worker checks the same deadline before issuing a short playback ticket. Drafts, still photos, membership records, administrative controls, and uploads remain restricted. Tickets issued to public viewers expire by the window deadline. The R2 bucket stays private. Published footage can be copied while public viewing is open; expiry cannot undo copies.
 
 To open a 48-hour window, deploy the frontend and Worker with `PUBLIC_ACCESS_ENABLED = "1"`, apply the SQL file, verify anonymous reads still fail, then execute the commented `insert` at the bottom of the SQL file. Check the resulting `ends_at` and verify published playback works anonymously, while drafts and uploads remain restricted. The database deadline closes access automatically. Delete the singleton row to close early.
 
