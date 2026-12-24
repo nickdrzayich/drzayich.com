@@ -184,6 +184,10 @@ async function load() {
 }
 function libraryView() {
   const yearsOf = video => [...new Set([video.recorded_on?.slice(0, 4), ...((video.title + ' ' + (dvdPart(video) ? video.description : '')).match(/\b(?:19|20)\d{2}\b/g) || [])].filter(Boolean))];
+  const yearLabel = video => {
+    const years = yearsOf(video).sort();
+    return years.length > 1 ? `${years[0]}–${years[years.length - 1]}` : years[0] || '';
+  };
   const main = layout();
   main.classList.add('library-main');
   const hero = el('section', 'hero');
@@ -242,7 +246,7 @@ function libraryView() {
       cover.setAttribute('aria-label', `Play ${group.title}${group.videos.length > 1 ? ', part 1' : ''}`);
       cover.append(el('span', 'cover-play'));
       if (video.status === 'draft') cover.append(el('span', 'draft-badge', 'DRAFT'));
-      const body = el('div', 'card-body'); body.append(el('h3', '', group.title), el('p', 'muted', [group.videos.length > 1 ? `${group.videos.length} parts` : '', yearsOf(video).join('–'), video.event, ...(video.places || [])].filter(Boolean).join(' · ')));
+      const body = el('div', 'card-body'); body.append(el('h3', '', group.title), el('p', 'muted', [group.videos.length > 1 ? `${group.videos.length} parts` : '', yearLabel(video), video.event, ...(video.places || [])].filter(Boolean).join(' · ')));
       if (q && video.description) body.append(el('p', 'muted', video.description.length > 220 ? `${video.description.slice(0, 217)}…` : video.description));
       card.append(cover, body); grid.append(card);
     }
