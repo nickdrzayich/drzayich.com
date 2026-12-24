@@ -123,8 +123,9 @@ async function handle(request, env) {
     return new Response(obj.body, { headers });
   }
   const user = await identity(request, env);
+  if (!user && !path.startsWith('/api/playback/')) return fail('Sign in required', 401);
   if (path === '/api/artwork/hero' && request.method === 'GET') {
-    if (!(user && await isFamilyMember(env, user)) && !(await publicWindow(env))) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
     const artwork = await env.VIDEOS.get(HOME_ARTWORK_KEY);
     if (!artwork) return fail('Home photo unavailable', 404);
     return new Response(artwork.body, { headers: { ...privateHeaders, 'Content-Type': 'image/jpeg' } });
@@ -139,27 +140,24 @@ async function handle(request, env) {
     return json({ ok: true });
   }
   if (path === '/api/photos' && request.method === 'GET') {
-    const member = user && await isFamilyMember(env, user);
-    if (!member && !(await publicWindow(env))) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
-    const admin = member && await isArchiveAdmin(env, user);
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    const admin = await isArchiveAdmin(env, user);
     const listed = await env.VIDEOS.list({ prefix: 'photos/', limit: 1000, include: ['customMetadata'] });
     const photos = listed.objects.filter(object => photoKeyPattern.test(object.key))
-      .map(photoInfo).filter(photo => photo.status === 'published' || admin || (member && photo.uploadedBy === user.id))
-      .map(photo => member ? photo : { key: photo.key, title: photo.title, status: photo.status, uploadedAt: photo.uploadedAt })
+      .map(photoInfo).filter(photo => photo.status === 'published' || admin || photo.uploadedBy === user.id)
       .sort((a, b) => new Date(a.uploadedAt || 0).getTime() - new Date(b.uploadedAt || 0).getTime());
     const original = await env.VIDEOS.head(HOME_ARTWORK_KEY);
     if (original) photos.unshift({ key: HOME_ARTWORK_KEY, title: 'Family baseball photograph', status: 'published', uploadedBy: null, uploadedAt: null });
     return json({ photos, truncated: Boolean(listed.truncated) });
   }
   if (path === '/api/photos/file' && request.method === 'GET') {
-    const member = user && await isFamilyMember(env, user);
-    if (!member && !(await publicWindow(env))) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
+    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
     const photoKey = url.searchParams.get('key');
     if (photoKey !== HOME_ARTWORK_KEY && !photoKeyPattern.test(photoKey || '')) return fail('Invalid photo', 400);
     const photo = await env.VIDEOS.get(photoKey);
     if (!photo) return fail('Photo unavailable', 404);
     const meta = photo.customMetadata || {};
-    if (photoKey !== HOME_ARTWORK_KEY && meta.status !== 'published' && !(member && (meta.uploadedBy === user.id || await isArchiveAdmin(env, user)))) return fail('Photo unavailable', 404);
+    if (photoKey !== HOME_ARTWORK_KEY && meta.status !== 'published' && meta.uploadedBy !== user.id && !(await isArchiveAdmin(env, user))) return fail('Photo unavailable', 404);
     const type = photoKey.endsWith('.png') ? 'image/png' : photoKey.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
     return new Response(photo.body, { headers: { ...privateHeaders, 'Content-Type': type } });
   }

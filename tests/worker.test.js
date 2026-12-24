@@ -191,27 +191,10 @@ test('temporary public viewing serves published media but never opens uploads', 
   } finally { globalThis.fetch = previous; }
 });
 
-test('public visitors see only published photos and cannot read drafts', async () => {
-  const previous = globalThis.fetch;
-  globalThis.fetch = async url => String(url).endsWith('/rpc/public_archive_status')
-    ? Response.json({ active: true, ends_at: new Date(Date.now() + 120000).toISOString() })
-    : Response.json([]);
-  const draftKey = 'photos/22222222-2222-4222-8222-222222222222.jpg';
-  const publicEnv = { ...env, PUBLIC_ACCESS_ENABLED: '1', VIDEOS: {
-    list: async () => ({ objects: [
-      { key: `photos/${videoId}.jpg`, customMetadata: { status: 'published', title: 'Shared', uploadedBy: 'person-id' } },
-      { key: draftKey, customMetadata: { status: 'draft', title: 'Private', uploadedBy: 'person-id' } }
-    ], truncated: false }),
-    head: async () => null,
-    get: async () => ({ body: new Blob(['draft']).stream(), customMetadata: { status: 'draft' } })
-  } };
-  try {
-    const response = await worker.fetch(request('/api/photos'), publicEnv);
-    const photos = (await response.json()).photos;
-    assert.deepEqual(photos.map(photo => photo.title), ['Shared']);
-    assert.equal(photos[0].uploadedBy, undefined);
-    assert.equal((await worker.fetch(request(`/api/photos/file?key=${draftKey}`), publicEnv)).status, 404);
-  } finally { globalThis.fetch = previous; }
+test('temporary public viewing keeps photos private', async () => {
+  const publicEnv = { ...env, PUBLIC_ACCESS_ENABLED: '1' };
+  assert.equal((await worker.fetch(request('/api/photos'), publicEnv)).status, 401);
+  assert.equal((await worker.fetch(request(`/api/photos/file?key=photos/${videoId}.jpg`), publicEnv)).status, 401);
 });
 
 test('public access fails closed after its deadline', async () => {
@@ -219,6 +202,6 @@ test('public access fails closed after its deadline', async () => {
   globalThis.fetch = async () => Response.json({ active: true, ends_at: new Date(Date.now() - 1000).toISOString() });
   try {
     assert.equal((await worker.fetch(request(`/api/playback/${videoId}`), { ...env, PUBLIC_ACCESS_ENABLED: '1' })).status, 401);
-    assert.equal((await worker.fetch(request('/api/photos'), { ...env, PUBLIC_ACCESS_ENABLED: '1' })).status, 401);
+    assert.equal((await worker.fetch(request('/api/uploads/start', { method: 'POST', body: '{}' }), { ...env, PUBLIC_ACCESS_ENABLED: '1' })).status, 401);
   } finally { globalThis.fetch = previous; }
 });
