@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { parseTranscript } from './transcript.js';
 import { findClips } from './clips.js';
 import { parseReviewedFaces, mergeVisualSegments } from './faces.js';
+import { dvdPart, groupLibraryVideos } from './groups.js';
 
 const app = document.querySelector('#app');
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -182,7 +183,7 @@ async function load() {
   libraryView();
 }
 function libraryView() {
-  const yearsOf = video => [...new Set([video.recorded_on?.slice(0, 4), ...(video.title?.match(/\b(?:19|20)\d{2}\b/g) || [])].filter(Boolean))];
+  const yearsOf = video => [...new Set([video.recorded_on?.slice(0, 4), ...((video.title + ' ' + (dvdPart(video) ? video.description : '')).match(/\b(?:19|20)\d{2}\b/g) || [])].filter(Boolean))];
   const main = layout();
   main.classList.add('library-main');
   const hero = el('section', 'hero');
@@ -212,7 +213,8 @@ function libraryView() {
     hero.classList.toggle('search-active', Boolean(q));
     const filtered = videos.filter(v => (!year.value || yearsOf(v).includes(year.value)) && (!event.value || v.event === event.value) && (!place.value || v.places?.includes(place.value)));
     const terms = q.split(/\s+/).filter(Boolean);
-    const list = filtered.filter(v => terms.every(term => [v.title, v.description, v.event, ...yearsOf(v), ...v.people, ...v.places].join(' ').toLowerCase().includes(term)));
+    const matches = v => terms.every(term => [v.title, v.description, v.event, ...yearsOf(v), ...(v.people || []), ...(v.places || [])].join(' ').toLowerCase().includes(term));
+    const list = groupLibraryVideos(filtered).filter(group => group.videos.some(matches));
     const moments = q ? findClips(filtered, q) : [];
     count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching DVD${list.length === 1 ? '' : 's'}` : `${list.length} DVD${list.length === 1 ? '' : 's'}`;
     clear(clips); clear(grid);
@@ -233,13 +235,14 @@ function libraryView() {
     }
     videosHeading.textContent = list.length ? (q ? 'Matching DVDs' : 'All DVDs') : '';
     if (!list.length && !moments.length) grid.append(el('p', 'empty', 'No matching videos or moments yet.'));
-    for (const video of list) {
+    for (const group of list) {
+      const video = group.videos[0];
       const card = el('article', 'card'); const cover = button('', () => play(video), 'cover');
       if (video.thumbnail_key?.startsWith('data:image/')) cover.style.backgroundImage = `url("${video.thumbnail_key}")`;
-      cover.setAttribute('aria-label', `Play ${video.title}`);
+      cover.setAttribute('aria-label', `Play ${group.title}${group.videos.length > 1 ? ', part 1' : ''}`);
       cover.append(el('span', 'cover-play'));
       if (video.status === 'draft') cover.append(el('span', 'draft-badge', 'DRAFT'));
-      const body = el('div', 'card-body'); body.append(el('h3', '', video.title), el('p', 'muted', [yearsOf(video).join('–'), video.event, ...video.places].filter(Boolean).join(' · ')));
+      const body = el('div', 'card-body'); body.append(el('h3', '', group.title), el('p', 'muted', [group.videos.length > 1 ? `${group.videos.length} parts` : '', yearsOf(video).join('–'), video.event, ...(video.places || [])].filter(Boolean).join(' · ')));
       if (q && video.description) body.append(el('p', 'muted', video.description.length > 220 ? `${video.description.slice(0, 217)}…` : video.description));
       card.append(cover, body); grid.append(card);
     }
@@ -252,6 +255,18 @@ async function play(video, clip = null) {
   selected = video;
   const dialog = el('dialog', 'player-dialog');
   const top = el('div', 'dialog-top'); top.append(el('h2', '', video.title), button('Close', () => dialog.close(), 'subtle')); dialog.append(top);
+  const part = dvdPart(video);
+  const parts = part ? groupLibraryVideos(videos).find(group => group.title === `DVD #${part.dvd}`)?.videos || [] : [];
+  if (parts.length > 1) {
+    const navigation = el('div', 'part-navigation');
+    navigation.append(el('span', '', 'DVD parts'));
+    for (const entry of parts) {
+      const partButton = button(`Part ${dvdPart(entry).part}`, () => { dialog.close(); play(entry); }, 'subtle');
+      if (entry.id === video.id) { partButton.disabled = true; partButton.setAttribute('aria-current', 'true'); }
+      navigation.append(partButton);
+    }
+    dialog.append(navigation);
+  }
   const player = el('video'); player.controls = true; player.playsInline = true; player.preload = 'metadata'; dialog.append(player);
   if (clip) {
     const clipBar = el('div', 'clip-bar');
