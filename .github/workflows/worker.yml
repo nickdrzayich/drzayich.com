@@ -71,16 +71,18 @@ jobs:
           printf '%s' "$SUPABASE_ANON_KEY" | npx wrangler secret put SUPABASE_ANON_KEY
           printf '%s' 'https://drzayich.com' | npx wrangler secret put FRONTEND_ORIGIN
           openssl rand -hex 32 | npx wrangler secret put MEDIA_SIGNING_KEY
-      - name: Verify anonymous access is denied
+      - name: Verify anonymous uploads stay denied
         run: |
-          url=https://drzayich-family-archive-api.drzayich-archive-714ac827.workers.dev/api/playback/11111111-1111-1111-1111-111111111111
+          url=https://drzayich-family-archive-api.drzayich-archive-714ac827.workers.dev/api/uploads/start
           for attempt in {1..12}; do
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$url" || true)
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --request POST --header 'Content-Type: application/json' \
+              --data '{"name":"blocked.mp4","size":100}' "$url" || true)
             if [ "$status" = 401 ]; then
               exit 0
             fi
-            echo "Anonymous playback check $attempt returned HTTP $status"
+            echo "Anonymous upload check $attempt returned HTTP $status"
             sleep 5
           done
-          echo "Expected HTTP 401 for anonymous playback; got HTTP $status" >&2
+          echo "Expected HTTP 401 for anonymous upload; got HTTP $status" >&2
           exit 1

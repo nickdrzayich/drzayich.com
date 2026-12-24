@@ -2,6 +2,9 @@ name = "drzayich-family-archive-api"
 main = "worker/index.js"
 compatibility_date = "2025-08-01"
 
+[vars]
+PUBLIC_ACCESS_ENABLED = "1"
+
 [[r2_buckets]]
 binding = "VIDEOS"
 bucket_name = "drzayich-family-archive-private"

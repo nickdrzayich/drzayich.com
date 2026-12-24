@@ -9,8 +9,9 @@ const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const apiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
 let passwordLink = /type=(invite|recovery)/.test(location.hash);
 const supabase = url && key ? createClient(url, key, { auth: { detectSessionInUrl: true, persistSession: true } }) : null;
-let session = null, admin = false, videos = [], photos = [], selected = null;
+let session = null, admin = false, memberAccess = false, publicOpen = false, videos = [], photos = [], selected = null;
 let photoUrls = new Map(), photoRequests = new Map(), photoGeneration = 0, rotationTimer = null, photoObserver = null;
+let publicExpiryTimer = null;
 const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
 const clear = node => node.replaceChildren();
 const formValue = (form, name) => form.elements.namedItem(name).value.trim();
@@ -20,7 +21,7 @@ const message = (text, error = false) => { const box = document.querySelector('#
 
 async function api(path, method = 'GET', body) {
   const token = (await supabase.auth.getSession()).data.session?.access_token;
-  const response = await fetch(`${apiBase}/api/${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}) }, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
+  const response = await fetch(`${apiBase}/api/${path}`, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}) }, body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
@@ -43,6 +44,7 @@ function layout() {
   const brand = el('div', 'brand', 'DRZAYICH FAMILY ARCHIVE');
   const actions = el('div', 'header-actions');
   if (session) { actions.append(el('span', 'identity', session.user.email)); actions.append(button('Sign out', async () => { await supabase.auth.signOut(); location.reload(); }, 'subtle')); }
+  else if (publicOpen) actions.append(button('Family sign in', authView, 'subtle'));
   header.append(brand, actions);
   const main = el('main'); main.id = 'main';
   const note = el('p', 'message'); note.id = 'message';
@@ -56,7 +58,7 @@ async function privatePhotoUrl(photo) {
   const pending = (async () => {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
     const params = new URLSearchParams({ key: photo.key });
-    const response = await fetch(`${apiBase}/api/photos/file?${params}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    const response = await fetch(`${apiBase}/api/photos/file?${params}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' });
     if (!response.ok) throw new Error('Private photo unavailable.');
     const objectUrl = URL.createObjectURL(await response.blob());
     if (generation !== photoGeneration) { URL.revokeObjectURL(objectUrl); throw new Error('Photo view closed.'); }
@@ -137,6 +139,7 @@ function authView() {
   const submit = el('button', 'primary', 'Sign in'); submit.type = 'submit'; form.append(submit);
   form.addEventListener('submit', async e => { e.preventDefault(); submit.disabled = true; const { error } = await supabase.auth.signInWithPassword({ email: formValue(form, 'email'), password: formValue(form, 'password') }); submit.disabled = false; if (error) message(error.message, true); });
   box.append(form, button('Set or reset password', async () => { const email = formValue(form, 'email'); if (!email) return message('Enter your invited email address first.', true); const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin }); message(error ? error.message : 'Check your email for the private password link.', Boolean(error)); }, 'link'));
+  if (publicOpen) box.append(button('Back to collection', libraryView, 'link'));
   main.append(box);
 }
 function passwordView() {
@@ -150,16 +153,30 @@ function passwordView() {
 async function load() {
   if (!supabase || !apiBase) { const main = layout(); main.append(el('p', 'error', 'Archive configuration is pending.')); return; }
   session = (await supabase.auth.getSession()).data.session;
-  if (!session) return authView();
-  if (passwordLink) return passwordView();
-  const member = await supabase.from('family_members').select('user_id').eq('user_id', session.user.id).maybeSingle();
-  if (member.error) return message(member.error.message, true);
-  if (!member.data) { const main = layout(); main.append(el('h1', '', 'Invitation pending'), el('p', 'muted', 'Your account needs family access. Contact the archive administrator.')); return; }
-  const role = await supabase.from('archive_admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
-  admin = Boolean(role.data);
-  const result = await supabase.from('videos').select('*').order('created_at', { ascending: false });
+  const windowResult = await supabase.rpc('public_archive_status');
+  publicOpen = !windowResult.error && windowResult.data?.active === true;
+  clearTimeout(publicExpiryTimer);
+  if (publicOpen && windowResult.data?.ends_at) {
+    publicExpiryTimer = setTimeout(() => load().catch(e => message(e.message, true)), Math.max(0, new Date(windowResult.data.ends_at).getTime() - Date.now()));
+  }
+  if (passwordLink && session) return passwordView();
+  memberAccess = false; admin = false;
+  if (session) {
+    const member = await supabase.from('family_members').select('user_id').eq('user_id', session.user.id).maybeSingle();
+    if (member.error) return message(member.error.message, true);
+    memberAccess = Boolean(member.data);
+    if (memberAccess) {
+      const role = await supabase.from('archive_admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
+      admin = Boolean(role.data);
+    }
+  }
+  if (!memberAccess && !publicOpen) {
+    if (!session) return authView();
+    const main = layout(); main.append(el('h1', '', 'Invitation pending'), el('p', 'muted', 'Your account needs family access. Contact the archive administrator.')); return;
+  }
+  const result = memberAccess ? await supabase.from('videos').select('*').order('created_at', { ascending: false }) : await supabase.rpc('public_videos');
   if (result.error) { const main = layout(); main.append(el('p', 'error', result.error.message)); return; }
-  videos = result.data;
+  videos = result.data.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   try { photos = (await api('photos')).photos || []; } catch { photos = []; }
   libraryView();
 }
@@ -175,7 +192,7 @@ function libraryView() {
   const search = el('input'); search.placeholder = 'Search every DVD for people, places, words, or moments'; search.setAttribute('aria-label', 'Search across all DVDs');
   searchWrap.append(search); heroCopy.append(searchWrap, el('p', 'search-hint', 'Searches video details, spoken words, and indexed visual scenes across the collection.'));
   const heroActions = el('div', 'hero-actions');
-  heroActions.append(button(admin ? 'Manage archive' : 'My uploads', manageView, 'primary'));
+  if (memberAccess) heroActions.append(button(admin ? 'Manage archive' : 'My uploads', manageView, 'primary'));
   heroCopy.append(heroActions); hero.append(heroCopy);
   main.append(hero);
   const browseHeader = el('div', 'browse-header');

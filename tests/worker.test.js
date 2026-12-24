@@ -166,3 +166,59 @@ test('a member can get a short-lived playback link', async () => {
     assert.match(downloadResponse.headers.get('Content-Disposition'), /attachment/);
   } finally { globalThis.fetch = previous; }
 });
+
+test('temporary public viewing serves published media but never opens uploads', async () => {
+  const previous = globalThis.fetch;
+  const endsAt = new Date(Date.now() + 120000).toISOString();
+  const publicEnv = { ...env, PUBLIC_ACCESS_ENABLED: '1' };
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'POST');
+    if (String(url).endsWith('/rpc/public_archive_status')) return Response.json({ active: true, ends_at: endsAt });
+    if (String(url).endsWith('/rpc/public_playback_video')) {
+      assert.deepEqual(JSON.parse(options.body), { p_video_id: videoId });
+      return Response.json([{ id: videoId, object_key: videoKey }]);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  try {
+    const response = await worker.fetch(request(`/api/playback/${videoId}`), publicEnv);
+    assert.equal(response.status, 200);
+    const ticketUrl = (await response.json()).url;
+    const ticket = new URL(ticketUrl).searchParams.get('ticket');
+    const payload = JSON.parse(atob(ticket.split('.')[0].replace(/-/g, '+').replace(/_/g, '/')));
+    assert.ok(payload.exp <= Math.floor(Date.parse(endsAt) / 1000));
+    assert.equal((await worker.fetch(request('/api/uploads/start', { method: 'POST', body: '{}' }), publicEnv)).status, 401);
+  } finally { globalThis.fetch = previous; }
+});
+
+test('public visitors see only published photos and cannot read drafts', async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => String(url).endsWith('/rpc/public_archive_status')
+    ? Response.json({ active: true, ends_at: new Date(Date.now() + 120000).toISOString() })
+    : Response.json([]);
+  const draftKey = 'photos/22222222-2222-4222-8222-222222222222.jpg';
+  const publicEnv = { ...env, PUBLIC_ACCESS_ENABLED: '1', VIDEOS: {
+    list: async () => ({ objects: [
+      { key: `photos/${videoId}.jpg`, customMetadata: { status: 'published', title: 'Shared', uploadedBy: 'person-id' } },
+      { key: draftKey, customMetadata: { status: 'draft', title: 'Private', uploadedBy: 'person-id' } }
+    ], truncated: false }),
+    head: async () => null,
+    get: async () => ({ body: new Blob(['draft']).stream(), customMetadata: { status: 'draft' } })
+  } };
+  try {
+    const response = await worker.fetch(request('/api/photos'), publicEnv);
+    const photos = (await response.json()).photos;
+    assert.deepEqual(photos.map(photo => photo.title), ['Shared']);
+    assert.equal(photos[0].uploadedBy, undefined);
+    assert.equal((await worker.fetch(request(`/api/photos/file?key=${draftKey}`), publicEnv)).status, 404);
+  } finally { globalThis.fetch = previous; }
+});
+
+test('public access fails closed after its deadline', async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ active: true, ends_at: new Date(Date.now() - 1000).toISOString() });
+  try {
+    assert.equal((await worker.fetch(request(`/api/playback/${videoId}`), { ...env, PUBLIC_ACCESS_ENABLED: '1' })).status, 401);
+    assert.equal((await worker.fetch(request('/api/photos'), { ...env, PUBLIC_ACCESS_ENABLED: '1' })).status, 401);
+  } finally { globalThis.fetch = previous; }
+});
