@@ -260,7 +260,7 @@ async function play(video, clip = null) {
   const dialog = el('dialog', 'player-dialog');
   const top = el('div', 'dialog-top'); top.append(el('h2', '', video.title), button('Close', () => dialog.close(), 'subtle')); dialog.append(top);
   const part = dvdPart(video);
-  const parts = part ? groupLibraryVideos(videos).find(group => group.title === `DVD #${part.dvd}`)?.videos || [] : [];
+  const parts = part ? groupLibraryVideos(videos).find(group => group.videos.some(entry => entry.id === video.id))?.videos || [] : [];
   if (parts.length > 1) {
     const navigation = el('div', 'part-navigation');
     navigation.append(el('span', '', 'DVD parts'));

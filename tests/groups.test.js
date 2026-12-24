@@ -27,7 +27,7 @@ test('groups uploaded DVD parts after their display titles are edited', () => {
   ];
   const groups = groupLibraryVideos(videos);
   assert.equal(groups.length, 2);
-  assert.equal(groups[0].title, 'DVD #7');
+  assert.equal(groups[0].title, '1988 - 1990');
   assert.deepEqual(groups[0].videos.map(video => video.id), ['1', '2', '3']);
   assert.equal(groups[1].title, '1986');
 });

@@ -18,7 +18,7 @@ export function groupLibraryVideos(videos) {
   for (const group of groups.values()) {
     if (group.videos.length > 1) {
       group.videos.sort((a, b) => dvdPart(a).part - dvdPart(b).part || new Date(a.created_at) - new Date(b.created_at));
-      group.title = `DVD #${dvdPart(group.videos[0]).dvd}`;
+      group.title = group.videos[0].title.replace(/(?: — Part \d+| \(\d+\))$/, '');
     }
   }
   return [...groups.values()];
