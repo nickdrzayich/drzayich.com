@@ -19,6 +19,12 @@ Publish the empty, invite-only site before the one-video pilot. **Do not upload 
 
 4. Invite each family member and add their user ID to `family_members`. Every active family member can upload a private draft and edit their own draft; only an archive admin can publish videos or edit anyone's publication status. Grant `archive_admins` only to people who should manage the library. To revoke access, set `active = false` and revoke their Supabase Auth sessions.
 
+### Temporary public viewing window
+
+[`supabase/public_window.sql`](supabase/public_window.sql) installs public read functions without opening the archive. The functions return published videos only, and return nothing when the window is closed. The Worker also checks the same deadline before serving published photos or issuing a short playback ticket. Drafts, membership records, administrative controls, and uploads remain restricted. Tickets issued to public viewers expire by the window deadline. The R2 bucket stays private. Published footage can be copied while public viewing is open; expiry cannot undo copies.
+
+To open a 48-hour window, deploy the frontend and Worker with `PUBLIC_ACCESS_ENABLED = "1"`, apply the SQL file, verify anonymous reads still fail, then execute the commented `insert` at the bottom of the SQL file. Check the resulting `ends_at` and verify published playback works anonymously, while drafts and uploads remain restricted. The database deadline closes access automatically. Delete the singleton row to close early.
+
 ## Cloudflare
 
 1. The Worker deployment workflow creates an R2 bucket named `drzayich-family-archive-private` if it does not exist. Leave public access **off**; do not attach an R2 public URL or custom domain. The Worker is the only path to objects.

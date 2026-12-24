@@ -15,8 +15,8 @@ const fromBase64url = input => Uint8Array.from(atob(input.replace(/-/g, '+').rep
 async function signer(env) {
   return crypto.subtle.importKey('raw', bytes(env.MEDIA_SIGNING_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
-async function makeTicket(env, video) {
-  const payload = base64url(bytes(JSON.stringify({ id: video.id, key: video.object_key, exp: Math.floor(Date.now() / 1000) + 300 })));
+async function makeTicket(env, video, latestExpiry = Infinity) {
+  const payload = base64url(bytes(JSON.stringify({ id: video.id, key: video.object_key, exp: Math.min(Math.floor(Date.now() / 1000) + 300, latestExpiry) })));
   const signature = base64url(await crypto.subtle.sign('HMAC', await signer(env), bytes(payload)));
   return `${payload}.${signature}`;
 }
@@ -46,6 +46,23 @@ async function supabaseRows(env, user, table, query) {
   const response = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}?${query}`, { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${user.token}`, Accept: 'application/json' } });
   if (!response.ok) throw new Error(`Supabase ${table}: ${response.status}`);
   return response.json();
+}
+async function publicRpc(env, name, body = {}) {
+  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error(`Supabase ${name}: ${response.status}`);
+  return response.json();
+}
+async function publicWindow(env) {
+  if (env.PUBLIC_ACCESS_ENABLED !== '1') return null;
+  try {
+    const status = await publicRpc(env, 'public_archive_status');
+    const endsAt = Date.parse(status?.ends_at);
+    return status?.active === true && Number.isFinite(endsAt) && endsAt > Date.now() ? { endsAt } : null;
+  } catch { return null; }
 }
 async function isFamilyMember(env, user) {
   const rows = await supabaseRows(env, user, 'family_members', `user_id=eq.${encodeURIComponent(user.id)}&select=user_id`);
@@ -106,14 +123,14 @@ async function handle(request, env) {
     return new Response(obj.body, { headers });
   }
   const user = await identity(request, env);
-  if (!user) return fail('Sign in required', 401);
   if (path === '/api/artwork/hero' && request.method === 'GET') {
-    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    if (!(user && await isFamilyMember(env, user)) && !(await publicWindow(env))) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
     const artwork = await env.VIDEOS.get(HOME_ARTWORK_KEY);
     if (!artwork) return fail('Home photo unavailable', 404);
     return new Response(artwork.body, { headers: { ...privateHeaders, 'Content-Type': 'image/jpeg' } });
   }
   if (path === '/api/artwork/hero' && request.method === 'POST') {
+    if (!user) return fail('Sign in required', 401);
     if (!(await isArchiveAdmin(env, user))) return fail('Administrator access required', 403);
     if (request.headers.get('Content-Type') !== 'image/jpeg') return fail('Choose a JPEG image', 400);
     const image = new Uint8Array(await request.arrayBuffer());
@@ -122,28 +139,32 @@ async function handle(request, env) {
     return json({ ok: true });
   }
   if (path === '/api/photos' && request.method === 'GET') {
-    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
-    const admin = await isArchiveAdmin(env, user);
+    const member = user && await isFamilyMember(env, user);
+    if (!member && !(await publicWindow(env))) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
+    const admin = member && await isArchiveAdmin(env, user);
     const listed = await env.VIDEOS.list({ prefix: 'photos/', limit: 1000, include: ['customMetadata'] });
     const photos = listed.objects.filter(object => photoKeyPattern.test(object.key))
-      .map(photoInfo).filter(photo => photo.status === 'published' || admin || photo.uploadedBy === user.id)
+      .map(photoInfo).filter(photo => photo.status === 'published' || admin || (member && photo.uploadedBy === user.id))
+      .map(photo => member ? photo : { key: photo.key, title: photo.title, status: photo.status, uploadedAt: photo.uploadedAt })
       .sort((a, b) => new Date(a.uploadedAt || 0).getTime() - new Date(b.uploadedAt || 0).getTime());
     const original = await env.VIDEOS.head(HOME_ARTWORK_KEY);
     if (original) photos.unshift({ key: HOME_ARTWORK_KEY, title: 'Family baseball photograph', status: 'published', uploadedBy: null, uploadedAt: null });
     return json({ photos, truncated: Boolean(listed.truncated) });
   }
   if (path === '/api/photos/file' && request.method === 'GET') {
-    if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
+    const member = user && await isFamilyMember(env, user);
+    if (!member && !(await publicWindow(env))) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
     const photoKey = url.searchParams.get('key');
     if (photoKey !== HOME_ARTWORK_KEY && !photoKeyPattern.test(photoKey || '')) return fail('Invalid photo', 400);
     const photo = await env.VIDEOS.get(photoKey);
     if (!photo) return fail('Photo unavailable', 404);
     const meta = photo.customMetadata || {};
-    if (photoKey !== HOME_ARTWORK_KEY && meta.status !== 'published' && meta.uploadedBy !== user.id && !(await isArchiveAdmin(env, user))) return fail('Photo unavailable', 404);
+    if (photoKey !== HOME_ARTWORK_KEY && meta.status !== 'published' && !(member && (meta.uploadedBy === user.id || await isArchiveAdmin(env, user)))) return fail('Photo unavailable', 404);
     const type = photoKey.endsWith('.png') ? 'image/png' : photoKey.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
     return new Response(photo.body, { headers: { ...privateHeaders, 'Content-Type': type } });
   }
   if (path === '/api/photos' && request.method === 'POST') {
+    if (!user) return fail('Sign in required', 401);
     if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
     const type = request.headers.get('Content-Type');
     if (!photoTypes[type]) return fail('Choose a JPEG, PNG, or WebP image', 400);
@@ -159,6 +180,7 @@ async function handle(request, env) {
     return json({ key: photoKey, status }, 201);
   }
   if (path === '/api/photos/approve' && request.method === 'POST') {
+    if (!user) return fail('Sign in required', 401);
     if (!(await isArchiveAdmin(env, user))) return fail('Administrator access required', 403);
     const { key: photoKey } = await request.json();
     if (!photoKeyPattern.test(photoKey || '')) return fail('Invalid photo', 400);
@@ -171,10 +193,15 @@ async function handle(request, env) {
   if (path.startsWith('/api/playback/') && request.method === 'GET') {
     const id = path.slice('/api/playback/'.length);
     if (!/^[0-9a-f-]{36}$/i.test(id)) return fail('Invalid video', 400);
-    const rows = await supabaseRows(env, user, 'videos', `id=eq.${encodeURIComponent(id)}&select=id,object_key`);
+    const member = user && await isFamilyMember(env, user);
+    const window = member ? null : await publicWindow(env);
+    if (!member && !window) return fail(user ? 'Family access required' : 'Sign in required', user ? 403 : 401);
+    const rows = member ? await supabaseRows(env, user, 'videos', `id=eq.${encodeURIComponent(id)}&select=id,object_key`)
+      : await publicRpc(env, 'public_playback_video', { p_video_id: id });
     if (rows.length !== 1) return fail('Video not found', 404);
-    return json({ url: `${url.origin}/api/media/${id}?ticket=${await makeTicket(env, rows[0])}` });
+    return json({ url: `${url.origin}/api/media/${id}?ticket=${await makeTicket(env, rows[0], window ? Math.floor(window.endsAt / 1000) : Infinity)}` });
   }
+  if (!user) return fail('Sign in required', 401);
   if (!path.startsWith('/api/uploads/')) return fail('Not found', 404);
   if (!(await isFamilyMember(env, user))) return fail('Family access required', 403);
   if (path === '/api/uploads/start' && request.method === 'POST') {
