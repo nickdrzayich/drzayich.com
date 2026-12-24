@@ -1,0 +1,12 @@
+name: Check public archive viewing
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify public video access and private controls
+        run: python3 scripts/check_public_viewing.py
