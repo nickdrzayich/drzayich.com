@@ -195,7 +195,7 @@ function libraryView() {
   heroCopy.append(el('p', 'eyebrow', 'THE DRZAYICH COLLECTION'), el('h1', '', 'Our stories'));
   const searchWrap = el('label', 'archive-search');
   searchWrap.append(el('span', 'search-icon', '⌕'));
-  const search = el('input'); search.placeholder = 'Search every DVD for people, places, words, or moments'; search.setAttribute('aria-label', 'Search across all DVDs');
+  const search = el('input'); search.placeholder = 'Search all videos for people, places, words, or moments'; search.setAttribute('aria-label', 'Search across all videos');
   searchWrap.append(search); heroCopy.append(searchWrap, el('p', 'search-hint', 'Searches video details, spoken words, and indexed visual scenes across the collection.'));
   const heroActions = el('div', 'hero-actions');
   if (memberAccess) heroActions.append(button(admin ? 'Manage archive' : 'My uploads', manageView, 'primary'));
@@ -228,7 +228,7 @@ function libraryView() {
     const matches = v => terms.every(term => [v.title, v.description, v.event, ...yearsOf(v), ...(v.people || []), ...(v.places || [])].join(' ').toLowerCase().includes(term));
     const list = groupLibraryVideos(filtered).filter(group => group.videos.some(matches));
     const moments = q ? findClips(filtered, q) : [];
-    count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching DVD${list.length === 1 ? '' : 's'}` : `${list.length} DVD${list.length === 1 ? '' : 's'}`;
+    count.textContent = q ? `${moments.length} matching moment${moments.length === 1 ? '' : 's'} · ${list.length} matching video${list.length === 1 ? '' : 's'}` : `${list.length} video${list.length === 1 ? '' : 's'}`;
     clear(clips); clear(grid);
     if (q && list.length && !moments.length) clips.append(el('p', 'muted', 'These videos match their title or description. No timestamped spoken line or visual scene matches this search, so an exact clip is not available yet.'));
     if (moments.length) {
@@ -245,7 +245,7 @@ function libraryView() {
       clips.append(clipList);
       if (moments.length > 50) clips.append(el('p', 'muted', 'Showing the first 50 moments. Refine your search to see others.'));
     }
-    videosHeading.textContent = list.length ? (q ? 'Matching DVDs' : 'All DVDs') : '';
+    videosHeading.textContent = list.length ? (q ? 'Matching videos' : 'All videos') : '';
     if (!list.length && !moments.length) grid.append(el('p', 'empty', 'No matching videos or moments yet.'));
     for (const group of list) {
       const video = group.videos[0];
@@ -271,7 +271,7 @@ async function play(video, clip = null) {
   const parts = part ? groupLibraryVideos(videos).find(group => group.videos.some(entry => entry.id === video.id))?.videos || [] : [];
   if (parts.length > 1) {
     const navigation = el('div', 'part-navigation');
-    navigation.append(el('span', '', 'DVD parts'));
+    navigation.append(el('span', '', 'Video parts'));
     for (const entry of parts) {
       const partButton = button(`Part ${dvdPart(entry).part}`, () => { dialog.close(); play(entry); }, 'subtle');
       if (entry.id === video.id) { partButton.disabled = true; partButton.setAttribute('aria-current', 'true'); }
